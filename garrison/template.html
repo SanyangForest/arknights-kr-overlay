@@ -32,7 +32,40 @@ button{font:inherit;color:inherit}
 body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);z-index:10;background:var(--panel)}
 .top{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background:var(--panel);border-bottom:1px solid var(--line);
   padding-block:8px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));
-  display:flex;align-items:center;gap:8px}
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+/* 목표 줄: 고른 조합의 지금 단계 얼굴이 늘 보이게 (누르면 '가짐' 체크) */
+.goal{flex-basis:100%;min-width:0;display:grid;gap:4px;border-top:1px dashed var(--line);padding-top:6px}
+.goal .gl1{display:flex;align-items:center;gap:6px;min-width:0}
+.goal .gt{border:0;background:none;padding:0;font:inherit;font-weight:700;font-size:13px;color:var(--accent);cursor:pointer;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.goal .sp{flex:1}
+.goal .gn{font-family:var(--mono);font-size:11.5px;color:var(--muted);white-space:nowrap}
+.goal .gx{border:0;background:none;color:var(--muted);cursor:pointer;font-size:13px;padding:0 2px}
+.gfaces{align-items:center;gap:3px}
+.gk{font-size:10.5px;font-weight:700;color:var(--muted);padding:0 2px 0 4px}
+.gf{position:relative;border:0;background:none;padding:0;cursor:pointer;line-height:0}
+.gf img,.gf .ph{width:34px;height:34px;border-radius:5px;border-bottom:3px solid var(--tc,var(--line));background:var(--sunk);display:block}
+.gf.later img{opacity:.55}
+.gf.carry img{outline:2px solid var(--accent);outline-offset:1px}
+.gf.out img{opacity:.25;filter:grayscale(1)}
+.gf.have::after{content:"✓";position:absolute;right:-2px;top:-3px;width:15px;height:15px;border-radius:50%;background:var(--ok);color:#fff;font-size:10px;font-weight:700;
+  display:grid;place-items:center;line-height:1;border:2px solid var(--panel)}
+/* 카드 얼굴 줄 */
+.cf{display:flex;align-items:center;gap:3px;min-width:0}
+.cf .sp{flex:1}
+.cfc{position:relative;flex:none;line-height:0}
+.cfc img,.cfc .ph{width:26px;height:26px;border-radius:4px;border-bottom:2px solid var(--tc,var(--line));background:var(--sunk);display:block}
+.cfc.out img{opacity:.25;filter:grayscale(1)}
+.cfc.carry img{outline:2px solid var(--accent);outline-offset:1px}
+.cfc.have::after{content:"";position:absolute;right:-2px;top:-2px;width:9px;height:9px;border-radius:50%;background:var(--ok);border:2px solid var(--panel)}
+.cf .meta2{font-size:12px;color:var(--muted);white-space:nowrap;display:flex;gap:8px}
+.cf .meta2 .num{font-family:var(--mono)}
+/* 맹약 눈금 */
+.pips{display:inline-flex;gap:2px;align-items:center}
+.pips .p{width:6px;height:10px;border-radius:1.5px;background:var(--line);display:inline-block}
+.pips .p.on{background:currentColor}
+.pips .p.g{margin-left:3px}
+.goalbtn{font-size:12px;padding:3px 10px}
+.goalbtn.on{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
 .top h1{font-size:15px;font-weight:700;margin:0;letter-spacing:-.01em;white-space:nowrap}
 .top .meta{font-size:12px;color:var(--muted);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .btn{border:1px solid var(--line);background:var(--panel);border-radius:999px;padding:5px 12px;font-size:13px;cursor:pointer;white-space:nowrap}
@@ -42,7 +75,7 @@ body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset
 .wrap{padding-block:12px 32px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));
   display:grid;gap:16px;grid-template-columns:minmax(0,1fr);max-width:1180px;margin:0 auto}
 @media (min-width:820px){ .wrap{grid-template-columns:minmax(330px,420px) minmax(0,1fr);align-items:start}
-  #detail{position:sticky;top:calc(env(safe-area-inset-top,0px) + 58px);max-height:calc(100vh - 74px);overflow:auto} }
+  #detail{position:sticky;top:calc(env(safe-area-inset-top,0px) + var(--toph,50px) + 8px);max-height:calc(100vh - var(--toph,50px) - 16px);overflow:auto} }
 .col{display:grid;gap:16px;min-width:0}
 h2{font-size:13px;font-weight:700;margin:0;letter-spacing:.02em;color:var(--muted)}
 .sec{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:12px;display:grid;gap:10px;min-width:0}
@@ -244,6 +277,7 @@ ul.notes{margin:0;padding-left:18px;font-size:13px;color:var(--muted);display:gr
   <div class="rnd" id="rnd" role="group" aria-label="지금 라운드"><button type="button" class="rb" data-rnd="-1" aria-label="이전 라운드">−</button><span class="rndv" title="지금 라운드">R –</span><button type="button" class="rb" data-rnd="1" aria-label="다음 라운드">+</button></div>
   <button class="btn primary" id="shotBtn" type="button">스크린샷</button>
   <button class="btn" id="resetBtn" type="button">새 판</button>
+  <div class="goal" id="goal" hidden></div>
 </header>
 <input type="file" id="shotFile" accept="image/*" hidden>
 
@@ -333,6 +367,7 @@ const saveMine = () => store.set("garrison.mine", [...mine]);
 let mineOpen = false, mineQ = "";
 let favs = new Set(store.get("garrison.fav", []).filter(id => BUILDS.has(id)));
 const saveFav = () => store.set("garrison.fav", [...favs]);
+let goalId = store.get("garrison.goal", null); if(goalId && !BUILDS.has(goalId)) goalId = null;   // 이번 판 목표 조합 (새 판이면 비움)
 
 /* ---------- 판정 (ak-sweep 本局禁用 규칙) ----------
    오퍼레이터: 핵심 맹약이 있으면 그게 전부 금지될 때, 없으면 부가 맹약이 전부 금지될 때 빠짐. 자체 편성은 핵심 맹약 기준.
@@ -566,9 +601,14 @@ function mineMatches(){
     const c = {b, r, k, sc}; if(!cur || sc > cur.sc || (sc === cur.sc && cmp(c, cur) < 0)) per.set(g, c); }
   return [...per.values()].filter(x => x.k >= Math.min(2, mine.size)).sort((a, b) => (b.sc - a.sc) || cmp(a, b)).slice(0, 3);
 }
+function pips(c, need, core){
+  const max = core ? 6 : Math.max(need, Math.min(c, need + 2)); let h = "";
+  for(let i = 1; i <= max; i++) h += '<span class="p' + (i <= c ? " on" : "") + (core && i === 4 ? " g" : "") + '"></span>';
+  return '<span class="pips" aria-hidden="true">' + h + '</span>';
+}
 function bondChips(bs){
-  return bs.map(x => '<span class="bst' + (x.c >= x.need ? " on" : "") + '">' + esc(bondKo(x.z)) + ' ' + x.c + '/' + x.need +
-    (x.core && x.c >= 3 && x.c < 6 ? ' <i>6까지 ' + (6 - x.c) + '</i>' : "") + '</span>').join("");
+  return bs.map(x => '<span class="bst' + (x.c >= x.need ? " on" : "") + '" title="' + esc(bondKo(x.z) + " " + x.c + "명 (발동 " + x.need + (x.core ? ", 2단계 6" : "") + ")") + '">' +
+    esc(bondKo(x.z)) + ' ' + pips(x.c, x.need, x.core) + '</span>').join("");
 }
 function mineFace(n){
   const o = OPS.get(n) || EXT.get(n), t = o && o.t ? o.t : 6, av = avatar(n);
@@ -587,7 +627,7 @@ function renderMine(){
   if(!mineOpen){
     $("mineBody").innerHTML = '<div class="sumRow"><span class="lab0">내 카드</span>' + (mine.size ? '<div class="sc">' + (bondChips(bs) || '<span class="hint">켜진 맹약 없음</span>') + '</div>' :
       '<span class="hint" style="flex:1">가진 카드를 누르면 켜진 맹약과 가까운 조합을 보여 줘요</span>') +
-      '<button type="button" class="btn" data-mineopen="1">' + (mine.size ? mine.size + "장" : "고르기") + '</button></div>' + match;
+      '<button type="button" class="btn" data-mineopen="1">' + (mine.size ? mine.size + "장" : "고르기") + '</button></div>' + (goalId ? "" : match);   // 목표를 정했으면 '가까운 조합'은 접음
     return;
   }
   const pool = [...OPS.entries()].filter(([n]) => !(banned.size && isOut(n)));
@@ -611,6 +651,28 @@ function econLine(){
   return '<div class="hint">' + (p ? '레벨업 기본 비용 ' + p.map((v, i) => (i + 2) + '레벨 ' + v).join(" · ") : "") +
     (inc != null ? (p ? " · " : "") + round + 'R 수입 약 ' + inc : "") + '</div>';
 }
+function gface(n, b, later){
+  const av = avatar(n), out = banned.size && isOut(n), have = mine.has(n), o = OPS.get(n) || EXT.get(n), t = o && o.t ? o.t : 6;
+  return '<button type="button" class="gf' + (have ? " have" : "") + (out ? " out" : "") + (later ? " later" : "") + (b.carry.includes(n) ? " carry" : "") + '" data-mine="' + esc(n) + '" style="--tc:var(--t' + t + ')" title="' +
+    esc(opKo(n) + (have ? " · 가짐 (누르면 해제)" : " · 누르면 '가짐'") + (out ? " · 이번 판 안 나옴" : "")) + '" aria-pressed="' + have + '">' + (av ? '<img src="' + av + '" alt="' + esc(opKo(n)) + '">' : '<span class="ph"></span>') + '</button>';
+}
+function renderGoal(){
+  const el = $("goal"), b = goalId && BUILDS.get(goalId);
+  if(!b){ el.hidden = true; el.innerHTML = ""; return syncTop(); }
+  const r = judge(b), lv = r.level >= 0 ? LEVEL[r.level] : null;
+  const cur = nowStage(b) || b.stages.find(st => st.ops.length), last = r.last || [...b.stages].reverse().find(st => st.ops.length);
+  const E = D.econ || {}, inc = round && E.income ? E.income[round - 1] : null, p = (E.price || {})[mode];
+  const curOps = cur ? cur.ops : [], rest = last && last !== cur ? last.ops.filter(n => !curOps.includes(n)) : [];
+  el.hidden = false;
+  el.innerHTML = '<div class="gl1"><button type="button" class="gt" data-open="' + esc(b.id) + '" title="상세 열기">◎ ' + esc(b.title) + '</button>' + (lv ? '<span class="pill ' + lv[0] + '">' + lv[1] + '</span>' : "") +
+    '<span class="sp"></span><span class="gn" title="라운드 · 수입(추정) · 레벨업 기본 비용 2~6레벨">' + [round ? round + "R" : "", inc != null ? "수입 " + inc : "", p ? "레벨업 " + p.join("·") : ""].filter(Boolean).join(" · ") + '</span>' +
+    '<button type="button" class="gx" data-goal="" title="목표 해제" aria-label="목표 해제">✕</button></div>' +
+    '<div class="sc gfaces">' + (cur ? '<span class="gk">' + esc(round ? "지금" : (cur.short || "초반")) + '</span>' + curOps.map(n => gface(n, b)).join("") : "") +
+    (rest.length ? '<span class="gk">완성</span>' + rest.map(n => gface(n, b, true)).join("") : "") + '</div>';
+  syncTop();
+}
+// 머리줄 높이가 바뀌면(목표 줄) 넓은 화면의 상세 위치도 맞춤
+function syncTop(){ const h = document.querySelector(".top"); if(h) document.documentElement.style.setProperty("--toph", h.offsetHeight + "px"); }
 function renderRound(){
   document.querySelectorAll(".rndv").forEach(el => { el.textContent = rndLabel(); el.title = rndTitle(); });
   document.querySelectorAll(".rnd").forEach(el => el.classList.toggle("on", !!round));
@@ -644,12 +706,16 @@ function card(g, best){
   const strat = sr.use ? '<span><span class="k">전략</span> ' + stratOne(sr.use, sr.none) + (sr.alt ? ' <span class="ev warn">대체</span>' : "") +
     (!stratSet.size && ns > 1 ? ' <span class="hint">외 ' + (ns - 1) + '</span>' : "") + '</span>' : "";
   const favT = b.src.n > 1 ? "영상 즐겨찾기 " + fav(b).toLocaleString() + " ÷ 조합 " + b.src.n + "개" : "영상 즐겨찾기";
+  const fl = r.last || [...b.stages].reverse().find(st => st.ops.length);
+  const meta2 = '<span class="meta2"><span title="' + esc(favT) + '">★ <span class="num">' + share(b).toLocaleString() + '</span></span>' + (g.takes.length > 1 ? '<span>계열 ' + g.takes.length + '</span>' : "") + '</span>';
+  const cfc = n => { const o = OPS.get(n) || EXT.get(n), t = o && o.t ? o.t : 6, av = avatar(n), out = banned.size && isOut(n);
+    return '<span class="cfc' + (out ? " out" : "") + (b.carry.includes(n) ? " carry" : "") + (mine.has(n) ? " have" : "") + '" style="--tc:var(--t' + t + ')" title="' + esc(opKo(n) + (out ? " · 이번 판 안 나옴" : "")) + '">' +
+      (av ? '<img src="' + av + '" alt="" loading="lazy">' : '<span class="ph"></span>') + '</span>'; };
   return '<button type="button" class="card ' + (lv ? lv[0] : "ln") + (selId && GROUP_OF.get(selId) === g ? " sel" : "") + '" data-open="' + esc(b.id) + '">' +
-    '<div class="t"><b>' + (favs.has(b.id) ? '<span class="fv" aria-label="즐겨찾기">★</span>' : "") + esc(b.title) + '</b>' + (lv ? '<span class="pill ' + lv[0] + '">' + lv[1] + '</span>' : "") + '</div>' +
+    '<div class="t"><b>' + (favs.has(b.id) ? '<span class="fv" aria-label="즐겨찾기">★</span>' : "") + (goalId === b.id ? '<span class="fv" style="color:var(--accent)" aria-label="목표">◎</span>' : "") + esc(b.title) + '</b>' + evTag(r) + (lv ? '<span class="pill ' + lv[0] + '">' + lv[1] + '</span>' : "") + '</div>' +
     (strat || carry ? '<div class="line">' + strat + carry + '</div>' : "") +
     why +
-    '<div class="foot">' + evTag(r) + '<span class="bl">' + b.bonds.map(x => '<span' + (banned.has(x) ? ' class="x"' : "") + '>' + esc(bondKo(x)) + '</span>').join("") + '</span>' +
-      '<span title="' + esc(favT) + '">★ <span class="num">' + share(b).toLocaleString() + '</span></span>' + (g.takes.length > 1 ? '<span>계열 ' + g.takes.length + '</span>' : "") + '</div>' +
+    (fl ? '<div class="cf">' + fl.ops.slice(0, 9).map(cfc).join("") + '<span class="sp"></span>' + meta2 + '</div>' : '<div class="foot">' + meta2 + '</div>') +
   '</button>';
 }
 function renderList(){
@@ -718,7 +784,7 @@ function renderDetail(openIt){
   const quick = q.length ? '<div class="quick">' + q.map(x => '<div class="qk">' + esc(x[0]) + '</div><div class="qv">' + x[1] + '</div>').join("") +
     (first || last ? '<div class="lg legend"><span>파란 테두리 = 딜러</span><span>주황 점 = 중첩 핵심</span><span>흐림 = 이번 판 안 나옴</span></div>' : "") + '</div>' : "";
   el.innerHTML = '<div class="dtop"><button type="button" class="btn" data-close="1">← 목록</button><span class="sp"></span>' + rndHtml() + '</div>' +
-    '<div class="dhead"><div class="ttl"><h3>' + esc(b.title) + '</h3><button type="button" class="star' + (favs.has(b.id) ? " on" : "") + '" data-fav="' + esc(b.id) + '" aria-pressed="' + favs.has(b.id) + '" title="즐겨찾기 (목록 맨 위에 고정)">' + (favs.has(b.id) ? "★" : "☆") + '</button></div>' +
+    '<div class="dhead"><div class="ttl"><h3>' + esc(b.title) + '</h3><button type="button" class="btn goalbtn' + (goalId === b.id ? " on" : "") + '" data-goal="' + (goalId === b.id ? "" : esc(b.id)) + '" title="목표로 하면 맨 위 줄에 지금 단계 카드가 늘 보여요">' + (goalId === b.id ? "◎ 목표" : "목표로") + '</button><button type="button" class="star' + (favs.has(b.id) ? " on" : "") + '" data-fav="' + esc(b.id) + '" aria-pressed="' + favs.has(b.id) + '" title="즐겨찾기 (목록 맨 위에 고정)">' + (favs.has(b.id) ? "★" : "☆") + '</button></div>' +
       (lv ? '<div><span class="pill ' + lv[0] + '">' + lv[1] + '</span>' + (r.level > 0 ? ' <span class="why ' + lv[0] + '">' + esc(whyText(r)) + '</span>' : "") + '</div>' : "") +
       takes + '</div>' +
     quick +
@@ -737,7 +803,8 @@ function renderDetail(openIt){
 function renderMeta(){
   $("meta").textContent = "조합 " + D.builds.length + "개 · bilibili 통계 " + (D.statsAsOf || "?");
 }
-function render(){ renderBans(); renderStrats(); renderMode(); renderRound(); renderList(); renderMine(); renderDiy(); renderDetail(); renderMeta(); }
+function render(){ renderBans(); renderStrats(); renderMode(); renderRound(); renderList(); renderGoal(); renderMine(); renderDiy(); renderDetail(); renderMeta(); }
+function refreshMine(){ renderMine(); renderGoal(); renderList(); renderDetail(); }
 let toastT = 0;
 function toast(t){ const el = $("toast"); el.textContent = t; el.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => el.hidden = true, 2400); }
 
@@ -1045,11 +1112,12 @@ document.addEventListener("click", e => {
   if(t.closest("[data-stratopen]")){ stratOpen = true; return renderStrats(); }
   if(t.closest("[data-stratclose]")){ stratOpen = false; return renderStrats(); }
   if(t.closest("[data-stratclear]")){ stratSet.clear(); saveStrat(); return render(); }
-  if((el = t.closest("[data-rnd]"))){ setRound(round + (+el.dataset.rnd)); renderRound(); renderDiy(); return renderDetail(); }
-  if((el = t.closest("[data-mine]"))){ const n = el.dataset.mine; mine.has(n) ? mine.delete(n) : mine.add(n); saveMine(); renderMine(); return renderDetail(); }
+  if((el = t.closest("[data-goal]"))){ goalId = el.dataset.goal || null; store.set("garrison.goal", goalId); renderList(); renderGoal(); return renderDetail(); }
+  if((el = t.closest("[data-rnd]"))){ setRound(round + (+el.dataset.rnd)); renderRound(); renderDiy(); renderGoal(); return renderDetail(); }
+  if((el = t.closest("[data-mine]"))){ const n = el.dataset.mine; mine.has(n) ? mine.delete(n) : mine.add(n); saveMine(); return refreshMine(); }
   if(t.closest("[data-mineopen]")){ mineOpen = true; return renderMine(); }
   if(t.closest("[data-mineclose]")){ mineOpen = false; return renderMine(); }
-  if(t.closest("[data-mineclear]")){ mine.clear(); saveMine(); renderMine(); return renderDetail(); }
+  if(t.closest("[data-mineclear]")){ mine.clear(); saveMine(); return refreshMine(); }
   if((el = t.closest("[data-fav]"))){ const id = el.dataset.fav; favs.has(id) ? favs.delete(id) : favs.add(id); saveFav(); renderList(); return renderDetail(); }
   if(t.closest("[data-diyopen]")){ diyOpen = true; return renderDiy(); }
   if(t.closest("[data-diyclose]")){ diyOpen = false; return renderDiy(); }
@@ -1062,13 +1130,14 @@ document.addEventListener("click", e => {
 $("shotBtn").addEventListener("click", () => { $("shotFile").value = ""; $("shotFile").click(); });
 $("shotFile").addEventListener("change", e => shotPick(e.target.files[0]));
 document.addEventListener("input", e => { if(e.target && e.target.id === "mineQ"){ mineQ = e.target.value; mineFilter(); } });
-$("resetBtn").addEventListener("click", () => { banned = new Set(); saveBan(); setRound(1); mine.clear(); saveMine(); shotNote = null; shotView = null; showAll = false; banOpen = true; render(); toast("새 판: 금지 맹약·내 카드를 지우고 1라운드로"); });
+$("resetBtn").addEventListener("click", () => { banned = new Set(); saveBan(); setRound(1); mine.clear(); saveMine(); goalId = null; store.set("garrison.goal", null); shotNote = null; shotView = null; showAll = false; banOpen = true; render(); toast("새 판: 금지 맹약·내 카드·목표를 지우고 1라운드로"); });
+addEventListener("resize", syncTop);
 document.addEventListener("paste", e => { const it = [...(e.clipboardData || {}).items || []].find(i => i.type && i.type.startsWith("image/")); if(it){ e.preventDefault(); shotPick(it.getAsFile()); } });
 document.addEventListener("dragover", e => { if([...(e.dataTransfer || {}).types || []].includes("Files")){ e.preventDefault(); $("banSec").classList.add("drop"); } });
 document.addEventListener("dragleave", e => { if(!e.relatedTarget) $("banSec").classList.remove("drop"); });
 document.addEventListener("drop", e => { const f = [...(e.dataTransfer || {}).files || []].find(x => x.type.startsWith("image/")); if(f){ e.preventDefault(); $("banSec").classList.remove("drop"); shotPick(f); } });
 document.addEventListener("keydown", e => { if(e.key === "Escape" && $("detail").classList.contains("open")){ $("detail").classList.remove("open"); document.body.classList.remove("lock"); } });
-window.__garrison = {shotDetect, shotRectify, shotLoadRefs, shotPick, judge, banned: () => banned, strats: () => stratSet, mode: () => mode, round: () => round, mine: () => mine, favs: () => favs};
+window.__garrison = {shotDetect, shotRectify, shotLoadRefs, shotPick, judge, banned: () => banned, strats: () => stratSet, mode: () => mode, round: () => round, mine: () => mine, favs: () => favs, goal: () => goalId};
 render();
 })();
 </script>
