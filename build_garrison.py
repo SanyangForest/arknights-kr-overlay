@@ -45,6 +45,8 @@ WHEN_KO = {
     "停在三本": "3레벨 유지",
 }
 HAN = re.compile(r"[一-鿿]")
+# 라운드 수입(기본값): LBEILC/StrongholdAssistant data/round_income.json (Apache-2.0)의 default. 8라운드부터는 추정값
+ROUND_INCOME = [4, 5, 6, 7, 8, 9, 10, 11, 11, 11, 11, 11, 11, 11, 11]
 
 # ---- 단계 → 대략 라운드 (게임 옆에서 '지금 라운드' 표시용, 어림값) ----
 _CN = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
@@ -384,6 +386,10 @@ def main():
     in_group = {t for g in groups for t in g["takes"]}
     groups += [{"id": x["id"], "takes": [x["id"]]} for x in builds if x["id"] not in in_group]
 
+    # 레벨업 기본 가격(게임 데이터 shopLevelDataDict, 1→2 … 5→6)
+    lvp = {m: [v[str(k)]["initialUpgradePrice"] for k in range(1, 6)] for m, v in ac["shopLevelDataDict"].items()}
+    econ = {"price": {"solo": lvp.get("mode_single_20"), "multi": lvp.get("mode_multi_abyss"), "low": lvp.get("mode_multi_funny")},
+            "income": ROUND_INCOME}
     # 전략 고르기 목록: 조합에 나오는 전략만, 많이 쓰이는 순
     strat_n, strat_first = {}, {}
     for x in builds:
@@ -405,7 +411,7 @@ def main():
         "statsAsOf": stats[-1] if stats else "",
         "aksweep": (SW / "VERSION").read_text(encoding="utf-8").strip() if (SW / "VERSION").exists() else "",
         "bonds": bonds, "ops": ops, "ext": exts, "avatars": avatars, "bands": band_icon,
-        "builds": builds, "groups": groups, "strats": strats, "diyTier": diy_tier,
+        "builds": builds, "groups": groups, "strats": strats, "diyTier": diy_tier, "econ": econ,
         "meta": {"asOf": meta_tr.get("asOf", ""), "nations": meta_tr.get("nations") or {}, "builds": meta_tr.get("builds") or {}},
         "fixedBans": [{"label": "낮은 난이도(표준·극속·규정 1~4)", "bonds": g["bonds"]}
                       for g in (ext.get("rules") or {}).get("fixedBans") or []],

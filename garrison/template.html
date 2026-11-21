@@ -46,6 +46,8 @@ body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset
 .col{display:grid;gap:16px;min-width:0}
 h2{font-size:13px;font-weight:700;margin:0;letter-spacing:.02em;color:var(--muted)}
 .sec{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:12px;display:grid;gap:10px;min-width:0}
+.sec>*{min-width:0}
+.take{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sechead{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
 .sechead .sp{flex:1}
 .hint{font-size:12px;color:var(--muted)}
@@ -96,6 +98,30 @@ h2{font-size:13px;font-weight:700;margin:0;letter-spacing:.02em;color:var(--mute
 .seg button{border:0;background:var(--panel);padding:3px 10px;font-size:12px;cursor:pointer;white-space:nowrap}
 .seg button+button{border-left:1px solid var(--line)}
 .seg button.on{background:var(--accent);color:var(--accent-ink);font-weight:500}
+/* 판 설정 묶음: 금지·전략·내 카드·자체 편성을 한 판에 붙여 세로 공간 절약 */
+.stack{display:grid;border:1px solid var(--line);border-radius:var(--r);background:var(--panel);min-width:0;overflow:hidden}
+.stack>.sec{border:0;border-radius:0;background:none}
+.stack>.sec:not([hidden])~.sec:not([hidden]){border-top:1px solid var(--line)}
+/* 내 카드 */
+.mgrid{display:flex;flex-wrap:wrap;gap:2px}
+.face.pick{border:0;background:none;padding:3px 1px;cursor:pointer;border-radius:8px;font:inherit;color:inherit}
+.face.pick.sel{background:var(--accent-soft);box-shadow:inset 0 0 0 2px var(--accent)}
+.face.have::after{content:"✓";position:absolute;left:1px;top:-3px;width:16px;height:16px;border-radius:50%;background:var(--ok);color:#fff;font-size:11px;font-weight:700;
+  display:grid;place-items:center;border:2px solid var(--sunk)}
+.op.have{border-color:var(--ok);box-shadow:inset 0 0 0 1px var(--ok)}
+.op.have .nm::after{content:" ✓";color:var(--ok);font-weight:700}
+.msearch{width:100%;border:1px solid var(--line);border-radius:6px;padding:6px 10px;font:inherit;background:var(--panel);color:var(--fg)}
+.bst{display:inline-flex;align-items:center;gap:4px;border-radius:999px;padding:2px 9px;background:var(--sunk);font-size:12.5px;white-space:nowrap}
+.bst.on{background:var(--ok-soft);color:var(--ok);font-weight:500}
+.bst i{font-style:normal;font-size:11px;color:var(--muted);font-weight:400}
+.bsts{display:flex;flex-wrap:wrap;gap:6px}
+/* 즐겨찾기 */
+.star{border:0;background:none;font-size:20px;line-height:1;cursor:pointer;color:var(--muted);padding:2px 4px}
+.star.on{color:var(--warn)}
+.dhead .ttl{display:flex;gap:6px;align-items:flex-start}
+.dhead .ttl h3{flex:1;min-width:0}
+.favh{font-size:12px;font-weight:700;color:var(--warn);letter-spacing:.04em}
+.card .fv{color:var(--warn);margin-right:2px}
 /* 라운드 */
 .rnd{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:999px;overflow:hidden;flex:none;background:var(--panel)}
 .rnd .rb{border:0;background:none;width:30px;height:28px;font-size:16px;cursor:pointer;line-height:1}
@@ -223,6 +249,7 @@ ul.notes{margin:0;padding-left:18px;font-size:13px;color:var(--muted);display:gr
 
 <main class="wrap">
   <div class="col">
+    <div class="stack" id="setup">
     <section class="sec" id="banSec" aria-labelledby="banH">
       <div class="sechead"><h2 id="banH">이번 판 금지 맹약</h2><span class="sp"></span><span class="hint">눌러서 표시 · 스크린샷으로 자동</span></div>
       <div id="shotNote" hidden></div>
@@ -238,10 +265,15 @@ ul.notes{margin:0;padding-left:18px;font-size:13px;color:var(--muted);display:gr
       <div class="sechead"><h2 id="stratH">쓸 수 있는 전략</h2><span class="sp"></span><span class="hint" id="stratHint"></span></div>
       <div id="stratBody"></div>
     </section>
+    <section class="sec" id="mineSec" aria-labelledby="mineH">
+      <div class="sechead"><h2 id="mineH">내 카드</h2><span class="sp"></span><span class="hint">가진 카드를 누르세요</span></div>
+      <div id="mineBody"></div>
+    </section>
     <section class="sec" id="diySec" aria-labelledby="diyH">
       <div class="sechead"><h2 id="diyH">자체 편성 추천</h2><span class="sp"></span><span class="hint">판 시작 전에 넣어 두기</span></div>
       <div id="diyBody"></div>
     </section>
+    </div>
     <section class="sec" aria-labelledby="listH">
       <div class="sechead"><h2 id="listH">할 만한 조합</h2><span class="sp"></span><div class="seg" id="modeSeg" role="group" aria-label="난이도"></div><span class="hint" id="listHint"></span></div>
       <div class="cards" id="cards"></div>
@@ -295,6 +327,12 @@ let mode = store.get("garrison.mode", "solo"); if(!MODES.some(m => m[0] === mode
 let round = Math.max(0, Math.min(15, +store.get("garrison.round", 0) || 0));
 const setRound = v => { round = Math.max(0, Math.min(15, v)); store.set("garrison.round", round); };
 let diyOpen = false;
+// 내 카드(이번 판, 새 판이면 비움)와 즐겨찾기 조합(계속 유지)
+let mine = new Set(store.get("garrison.mine", []).filter(n => OPS.has(n) || EXT.has(n)));
+const saveMine = () => store.set("garrison.mine", [...mine]);
+let mineOpen = false, mineQ = "";
+let favs = new Set(store.get("garrison.fav", []).filter(id => BUILDS.has(id)));
+const saveFav = () => store.set("garrison.fav", [...favs]);
 
 /* ---------- 판정 (ak-sweep 本局禁用 규칙) ----------
    오퍼레이터: 핵심 맹약이 있으면 그게 전부 금지될 때, 없으면 부가 맹약이 전부 금지될 때 빠짐. 자체 편성은 핵심 맹약 기준.
@@ -396,7 +434,7 @@ function opChip(n, opt){
   opt = opt || {}; const o = OPS.get(n), e = EXT.get(n), ko = opKo(n), av = avatar(n), out = banned.size && isOut(n);
   const tier = o ? o.t : (e ? 6 : 0);
   const tags = (opt.core ? '<span class="tg c" title="중첩 핵심">핵심</span>' : "") + (opt.carry ? '<span class="tg" title="최종 딜러">딜러</span>' : "");
-  return '<span class="op' + (out ? " out" : "") + (opt.bench ? " bench" : "") + '" style="--tc:var(--t' + tier + ')" title="' + esc(ko + (tier ? " · " + tier + "티어" : "") + (e ? " · 자체 편성" : "") + (out ? " · 이번 판 안 나옴" : "")) + '">' +
+  return '<span class="op' + (out ? " out" : "") + (opt.bench ? " bench" : "") + (mine.has(n) ? " have" : "") + '" style="--tc:var(--t' + tier + ')" title="' + esc(ko + (tier ? " · " + tier + "티어" : "") + (e ? " · 자체 편성" : "") + (out ? " · 이번 판 안 나옴" : "")) + '">' +
     (av ? '<img src="' + av + '" alt="" loading="lazy">' : "") + '<span class="nm">' + esc(ko) + '</span>' + tags + '</span>';
 }
 function stratHtml(b, withNote){
@@ -416,7 +454,7 @@ function evTag(r){
 function faces(list, b){
   const carry = new Set(b.carry), cores = new Set(b.cores);
   return '<div class="faces">' + list.map(n => { const o = OPS.get(n), e = EXT.get(n), t = o ? o.t : (e ? 6 : 0), av = avatar(n), out = banned.size && isOut(n);
-    return '<span class="face' + (out ? " out" : "") + (carry.has(n) ? " carry" : "") + '" style="--tc:var(--t' + t + ')" title="' +
+    return '<span class="face' + (out ? " out" : "") + (carry.has(n) ? " carry" : "") + (mine.has(n) ? " have" : "") + '" style="--tc:var(--t' + t + ')" title="' +
       esc(opKo(n) + (t ? " · " + t + "티어" : "") + (carry.has(n) ? " · 딜러" : "") + (cores.has(n) ? " · 중첩 핵심" : "") + (out ? " · 이번 판 안 나옴" : "")) + '">' +
       (av ? '<img src="' + av + '" alt="">' : '<span class="ph"></span>') + (cores.has(n) ? '<i class="cd"></i>' : "") + '<span class="nm">' + esc(opKo(n)) + '</span></span>'; }).join("") + '</div>';
 }
@@ -490,6 +528,7 @@ function diyRec(){
   return {list: [...m.values()].sort((a, b) => b.w - a.w), none, n: rows.length};
 }
 function renderDiy(){
+  $("diySec").hidden = round >= 2 && !diyOpen;   // 판 시작 전에 정하는 것이라 2라운드부터는 숨김
   const r = diyRec(), ico = n => { const av = avatar(n); return av ? '<img src="' + av + '" alt="">' : ""; };
   $("diySec").classList.toggle("mini", !diyOpen);
   if(!diyOpen){
@@ -508,6 +547,69 @@ const rndTitle = () => round ? "지금 " + round + "라운드 (−로 끄기)" :
 function rndHtml(){
   return '<div class="rnd' + (round ? " on" : "") + '" role="group" aria-label="지금 라운드"><button type="button" class="rb" data-rnd="-1" aria-label="이전 라운드">−</button>' +
     '<span class="rndv" title="' + rndTitle() + '">' + rndLabel() + '</span><button type="button" class="rb" data-rnd="1" aria-label="다음 라운드">+</button></div>';
+}
+// 내 카드로 켜진 맹약 (금지된 맹약은 안 켜짐)
+function bondStatus(){
+  const cnt = new Map();
+  for(const n of mine){ const o = OPS.get(n) || EXT.get(n); if(!o) continue;
+    for(const z of new Set(o.b)) if(BONDS.has(z) && !banned.has(z)) cnt.set(z, (cnt.get(z) || 0) + 1); }
+  return [...cnt].map(([z, c]) => ({z, c, need: BONDS.get(z).need || 2, core: isCore(z)}))
+    .sort((a, b) => ((b.c >= b.need) - (a.c >= a.need)) || (b.c - a.c) || (b.core - a.core));
+}
+// 내 카드와 가장 많이 겹치는 할 만한 조합 (계열마다 겹침이 가장 큰 것)
+function mineMatches(){
+  if(!mine.size) return [];
+  const per = new Map();
+  for(const b of D.builds){ const r = judge(b); if(r.level === 2) continue;
+    const names = mainNames(b); let k = 0; for(const n of mine) if(names.has(n)) k++;
+    if(!k) continue; const sc = k + (b.carry.some(n => mine.has(n)) ? 1 : 0), g = GROUP_OF.get(b.id), cur = per.get(g);
+    const c = {b, r, k, sc}; if(!cur || sc > cur.sc || (sc === cur.sc && cmp(c, cur) < 0)) per.set(g, c); }
+  return [...per.values()].filter(x => x.k >= Math.min(2, mine.size)).sort((a, b) => (b.sc - a.sc) || cmp(a, b)).slice(0, 3);
+}
+function bondChips(bs){
+  return bs.map(x => '<span class="bst' + (x.c >= x.need ? " on" : "") + '">' + esc(bondKo(x.z)) + ' ' + x.c + '/' + x.need +
+    (x.core && x.c >= 3 && x.c < 6 ? ' <i>6까지 ' + (6 - x.c) + '</i>' : "") + '</span>').join("");
+}
+function mineFace(n){
+  const o = OPS.get(n) || EXT.get(n), t = o && o.t ? o.t : 6, av = avatar(n);
+  return '<button type="button" class="face pick' + (mine.has(n) ? " sel" : "") + '" data-mine="' + esc(n) + '" data-k="' + esc(opKo(n) + " " + n) + '" style="--tc:var(--t' + t + ')" aria-pressed="' + mine.has(n) + '">' +
+    (av ? '<img src="' + av + '" alt="">' : '<span class="ph"></span>') + '<span class="nm">' + esc(opKo(n)) + '</span></button>';
+}
+function mineFilter(){
+  const q = mineQ.trim().toLowerCase();
+  document.querySelectorAll("#mineBody .mgrid .face").forEach(el => { el.hidden = !!q && !el.dataset.k.toLowerCase().includes(q); });
+}
+function renderMine(){
+  $("mineSec").classList.toggle("mini", !mineOpen);
+  const bs = bondStatus(), mm = mineMatches();
+  const match = mm.length ? '<div class="sumRow"><span class="lab0">가까운</span><div class="sc">' + mm.map(x => '<button type="button" class="take ' + (x.r.level >= 0 ? LEVEL[x.r.level][0] : "") +
+    '" data-open="' + esc(x.b.id) + '"><i></i>' + esc(x.b.title) + ' · ' + x.k + '장</button>').join("") + '</div></div>' : "";
+  if(!mineOpen){
+    $("mineBody").innerHTML = '<div class="sumRow"><span class="lab0">내 카드</span>' + (mine.size ? '<div class="sc">' + (bondChips(bs) || '<span class="hint">켜진 맹약 없음</span>') + '</div>' :
+      '<span class="hint" style="flex:1">가진 카드를 누르면 켜진 맹약과 가까운 조합을 보여 줘요</span>') +
+      '<button type="button" class="btn" data-mineopen="1">' + (mine.size ? mine.size + "장" : "고르기") + '</button></div>' + match;
+    return;
+  }
+  const pool = [...OPS.entries()].filter(([n]) => !(banned.size && isOut(n)));
+  const extPool = [...EXT.entries()].filter(([n, e]) => e.a >= 0 && !(banned.size && isOut(n)));
+  const tiers = [1, 2, 3, 4, 5, 6].map(t => { const arr = pool.filter(([n, o]) => o.t === t && o.a >= 0);
+    return arr.length ? '<div class="bgrp"><div class="lab">' + t + '티어</div><div class="mgrid">' + arr.map(([n]) => mineFace(n)).join("") + '</div></div>' : ""; }).join("");
+  const noAv = pool.filter(([n, o]) => o.a < 0);
+  $("mineBody").innerHTML = '<div class="banEdit">' +
+    '<input type="search" class="msearch" id="mineQ" placeholder="이름으로 찾기" value="' + esc(mineQ) + '" autocomplete="off">' +
+    (bs.length ? '<div class="bsts">' + bondChips(bs) + '</div>' : "") + match + tiers +
+    (extPool.length ? '<div class="bgrp"><div class="lab">자체 편성</div><div class="mgrid">' + extPool.map(([n]) => mineFace(n)).join("") + '</div></div>' : "") +
+    (noAv.length ? '<details class="rest"><summary>얼굴 없는 오퍼레이터 ' + noAv.length + '명</summary><div class="mgrid">' + noAv.map(([n]) => mineFace(n)).join("") + '</div></details>' : "") +
+    '<div class="status">' + (mine.size ? '<button type="button" class="lnk" data-mineclear="1">모두 지우기</button>' : "") +
+    '<span class="hint">이번 판 안 나오는 오퍼레이터는 빼고 보여요</span><span class="sp"></span><button type="button" class="btn" data-mineclose="1">완료</button></div></div>';
+  mineFilter();
+}
+function econLine(){
+  const E = D.econ; if(!E) return "";
+  const p = (E.price || {})[mode] || (E.price || {}).solo;
+  const inc = round && E.income ? E.income[round - 1] : null;
+  return '<div class="hint">' + (p ? '레벨업 기본 비용 ' + p.map((v, i) => (i + 2) + '레벨 ' + v).join(" · ") : "") +
+    (inc != null ? (p ? " · " : "") + round + 'R 수입 약 ' + inc : "") + '</div>';
 }
 function renderRound(){
   document.querySelectorAll(".rndv").forEach(el => { el.textContent = rndLabel(); el.title = rndTitle(); });
@@ -543,7 +645,7 @@ function card(g, best){
     (!stratSet.size && ns > 1 ? ' <span class="hint">외 ' + (ns - 1) + '</span>' : "") + '</span>' : "";
   const favT = b.src.n > 1 ? "영상 즐겨찾기 " + fav(b).toLocaleString() + " ÷ 조합 " + b.src.n + "개" : "영상 즐겨찾기";
   return '<button type="button" class="card ' + (lv ? lv[0] : "ln") + (selId && GROUP_OF.get(selId) === g ? " sel" : "") + '" data-open="' + esc(b.id) + '">' +
-    '<div class="t"><b>' + esc(b.title) + '</b>' + (lv ? '<span class="pill ' + lv[0] + '">' + lv[1] + '</span>' : "") + '</div>' +
+    '<div class="t"><b>' + (favs.has(b.id) ? '<span class="fv" aria-label="즐겨찾기">★</span>' : "") + esc(b.title) + '</b>' + (lv ? '<span class="pill ' + lv[0] + '">' + lv[1] + '</span>' : "") + '</div>' +
     (strat || carry ? '<div class="line">' + strat + carry + '</div>' : "") +
     why +
     '<div class="foot">' + evTag(r) + '<span class="bl">' + b.bonds.map(x => '<span' + (banned.has(x) ? ' class="x"' : "") + '>' + esc(bondKo(x)) + '</span>').join("") + '</span>' +
@@ -552,18 +654,20 @@ function card(g, best){
 }
 function renderList(){
   judged.clear();
-  const rows = GROUPS.map(g => ({g, best: bestTake(g)}));
+  const favRows = [...favs].map(id => BUILDS.get(id)).filter(Boolean).map(b => ({g: GROUP_OF.get(b.id), best: {b, r: judge(b)}}));
+  const favG = new Set(favRows.map(x => x.g));
+  const rows = GROUPS.filter(g => !favG.has(g)).map(g => ({g, best: bestTake(g)}));
   rows.sort((x, y) => cmp(x.best, y.best));
-  let html = "";
+  let html = favRows.length ? '<div class="favh">★ 즐겨찾기</div>' + favRows.map(x => card(x.g, x.best)).join("") + '<div class="favh" style="color:var(--muted)">추천</div>' : "";
   if(!banned.size && !stratSet.size){
     $("listHint").textContent = mode === "low" ? "인기순" : "최고 난이도 근거·인기순";
-    html = '<div class="note">금지 맹약이나 전략을 넣으면 이번 판 기준으로 다시 정렬해요.</div>' + rows.slice(0, showAll ? rows.length : 5).map(x => card(x.g, x.best)).join("") +
+    html += '<div class="note">금지 맹약이나 전략을 넣으면 이번 판 기준으로 다시 정렬해요.</div>' + rows.slice(0, showAll ? rows.length : 5).map(x => card(x.g, x.best)).join("") +
       (rows.length > 5 ? '<button type="button" class="btn more" data-more="1">' + (showAll ? "접기" : "나머지 " + (rows.length - 5) + "개 보기") + '</button>' : "");
   } else {
     const c = [0, 1, 2].map(l => rows.filter(x => x.best.r.level === l));
     $("listHint").textContent = "할 만함 " + c[0].length + " · 주의 " + c[1].length + " · 어려움 " + c[2].length;
     const ok = c[0].concat(c[1]), top = ok.slice(0, showAll ? ok.length : 5);
-    html = (top.length ? top.map(x => card(x.g, x.best)).join("") : '<div class="note bad">이번 판에 깔끔하게 되는 조합이 없어요. 아래 \'어려움\'에서 덜 빠진 것을 고르세요.</div>') +
+    html += (top.length ? top.map(x => card(x.g, x.best)).join("") : '<div class="note bad">이번 판에 깔끔하게 되는 조합이 없어요. 아래 \'어려움\'에서 덜 빠진 것을 고르세요.</div>') +
       (ok.length > 5 ? '<button type="button" class="btn more" data-more="1">' + (showAll ? "접기" : "나머지 " + (ok.length - 5) + "개 보기") + '</button>' : "") +
       (c[2].length ? '<details class="rest"><summary>어려움 ' + c[2].length + '개</summary><div class="cards">' + c[2].map(x => card(x.g, x.best)).join("") + '</div></details>' : "");
   }
@@ -595,12 +699,13 @@ function renderDetail(openIt){
   const sr = r.sr, first = b.stages.find(st => st.ops.length), last = r.last || [...b.stages].reverse().find(st => st.ops.length);
   const q = [];
   if(sr.use) q.push(["전략", '<span class="qrow">' + stratOne(sr.use, sr.none) + (sr.none ? '<span class="ev bad">이번에 없음</span>' : sr.alt ? '<span class="ev warn">대체</span>' : stratSet.size ? '<span class="ev ok">있음</span>' : "") + '</span>']);
-  if(b.shop.length) q.push(["레벨업", '<span class="clamp">' + esc(b.shop[0]) + '</span>']);
+  if(b.shop.length) q.push(["레벨업", '<span class="clamp">' + esc(b.shop[0]) + '</span>' + econLine()]);
   const cur = nowStage(b), nxt = nextStage(b, cur);
   if(cur) q.push(["지금 " + round + "R", '<div class="hint">' + esc(cur.label) + '</div>' + faces(cur.ops, b) +
     (nxt ? '<div class="hint">다음 ' + rTxt(nxt.r) + ': ' + esc(nxt.label) + '</div>' : "")]);
   else if(first && first !== last) q.push([first.short || "초반", faces(first.ops, b)]);
-  if(last && last !== cur) q.push([b.noFinal ? (last.short || "편성") : "완성", faces(last.ops, b)]);
+  const haveOf = st => mine.size ? ' <span class="hint">가짐 ' + st.ops.filter(n => mine.has(n)).length + '/' + st.ops.length + '</span>' : "";
+  if(last && last !== cur) q.push([b.noFinal ? (last.short || "편성") : "완성", (mine.size ? '<div>' + haveOf(last) + '</div>' : "") + faces(last.ops, b)]);
   if(b.diy){ const d = b.diy;
     q.push(["자체 편성", (d.ops.length ? '<div class="faces">' + d.ops.map(o => diyFace(o.n, diyT(o.n, o.t))).join("") + '</div>' : "") +
       (d.opt ? '<div class="hint">없어도 됨 (작성자)</div>' : "") +
@@ -613,7 +718,7 @@ function renderDetail(openIt){
   const quick = q.length ? '<div class="quick">' + q.map(x => '<div class="qk">' + esc(x[0]) + '</div><div class="qv">' + x[1] + '</div>').join("") +
     (first || last ? '<div class="lg legend"><span>파란 테두리 = 딜러</span><span>주황 점 = 중첩 핵심</span><span>흐림 = 이번 판 안 나옴</span></div>' : "") + '</div>' : "";
   el.innerHTML = '<div class="dtop"><button type="button" class="btn" data-close="1">← 목록</button><span class="sp"></span>' + rndHtml() + '</div>' +
-    '<div class="dhead"><h3>' + esc(b.title) + '</h3>' +
+    '<div class="dhead"><div class="ttl"><h3>' + esc(b.title) + '</h3><button type="button" class="star' + (favs.has(b.id) ? " on" : "") + '" data-fav="' + esc(b.id) + '" aria-pressed="' + favs.has(b.id) + '" title="즐겨찾기 (목록 맨 위에 고정)">' + (favs.has(b.id) ? "★" : "☆") + '</button></div>' +
       (lv ? '<div><span class="pill ' + lv[0] + '">' + lv[1] + '</span>' + (r.level > 0 ? ' <span class="why ' + lv[0] + '">' + esc(whyText(r)) + '</span>' : "") + '</div>' : "") +
       takes + '</div>' +
     quick +
@@ -632,7 +737,7 @@ function renderDetail(openIt){
 function renderMeta(){
   $("meta").textContent = "조합 " + D.builds.length + "개 · bilibili 통계 " + (D.statsAsOf || "?");
 }
-function render(){ renderBans(); renderStrats(); renderMode(); renderRound(); renderList(); renderDiy(); renderDetail(); renderMeta(); }
+function render(){ renderBans(); renderStrats(); renderMode(); renderRound(); renderList(); renderMine(); renderDiy(); renderDetail(); renderMeta(); }
 let toastT = 0;
 function toast(t){ const el = $("toast"); el.textContent = t; el.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => el.hidden = true, 2400); }
 
@@ -940,7 +1045,12 @@ document.addEventListener("click", e => {
   if(t.closest("[data-stratopen]")){ stratOpen = true; return renderStrats(); }
   if(t.closest("[data-stratclose]")){ stratOpen = false; return renderStrats(); }
   if(t.closest("[data-stratclear]")){ stratSet.clear(); saveStrat(); return render(); }
-  if((el = t.closest("[data-rnd]"))){ setRound(round + (+el.dataset.rnd)); renderRound(); return renderDetail(); }
+  if((el = t.closest("[data-rnd]"))){ setRound(round + (+el.dataset.rnd)); renderRound(); renderDiy(); return renderDetail(); }
+  if((el = t.closest("[data-mine]"))){ const n = el.dataset.mine; mine.has(n) ? mine.delete(n) : mine.add(n); saveMine(); renderMine(); return renderDetail(); }
+  if(t.closest("[data-mineopen]")){ mineOpen = true; return renderMine(); }
+  if(t.closest("[data-mineclose]")){ mineOpen = false; return renderMine(); }
+  if(t.closest("[data-mineclear]")){ mine.clear(); saveMine(); renderMine(); return renderDetail(); }
+  if((el = t.closest("[data-fav]"))){ const id = el.dataset.fav; favs.has(id) ? favs.delete(id) : favs.add(id); saveFav(); renderList(); return renderDetail(); }
   if(t.closest("[data-diyopen]")){ diyOpen = true; return renderDiy(); }
   if(t.closest("[data-diyclose]")){ diyOpen = false; return renderDiy(); }
   if((el = t.closest("[data-mode]"))){ mode = el.dataset.mode; store.set("garrison.mode", mode); return render(); }
@@ -951,16 +1061,17 @@ document.addEventListener("click", e => {
 });
 $("shotBtn").addEventListener("click", () => { $("shotFile").value = ""; $("shotFile").click(); });
 $("shotFile").addEventListener("change", e => shotPick(e.target.files[0]));
-$("resetBtn").addEventListener("click", () => { banned = new Set(); saveBan(); setRound(1); shotNote = null; shotView = null; showAll = false; banOpen = true; render(); toast("새 판: 금지 맹약을 지우고 1라운드로"); });
+document.addEventListener("input", e => { if(e.target && e.target.id === "mineQ"){ mineQ = e.target.value; mineFilter(); } });
+$("resetBtn").addEventListener("click", () => { banned = new Set(); saveBan(); setRound(1); mine.clear(); saveMine(); shotNote = null; shotView = null; showAll = false; banOpen = true; render(); toast("새 판: 금지 맹약·내 카드를 지우고 1라운드로"); });
 document.addEventListener("paste", e => { const it = [...(e.clipboardData || {}).items || []].find(i => i.type && i.type.startsWith("image/")); if(it){ e.preventDefault(); shotPick(it.getAsFile()); } });
 document.addEventListener("dragover", e => { if([...(e.dataTransfer || {}).types || []].includes("Files")){ e.preventDefault(); $("banSec").classList.add("drop"); } });
 document.addEventListener("dragleave", e => { if(!e.relatedTarget) $("banSec").classList.remove("drop"); });
 document.addEventListener("drop", e => { const f = [...(e.dataTransfer || {}).files || []].find(x => x.type.startsWith("image/")); if(f){ e.preventDefault(); $("banSec").classList.remove("drop"); shotPick(f); } });
 document.addEventListener("keydown", e => { if(e.key === "Escape" && $("detail").classList.contains("open")){ $("detail").classList.remove("open"); document.body.classList.remove("lock"); } });
-window.__garrison = {shotDetect, shotRectify, shotLoadRefs, shotPick, judge, banned: () => banned, strats: () => stratSet, mode: () => mode, round: () => round};
+window.__garrison = {shotDetect, shotRectify, shotLoadRefs, shotPick, judge, banned: () => banned, strats: () => stratSet, mode: () => mode, round: () => round, mine: () => mine, favs: () => favs};
 render();
 })();
 </script>
 <footer class="wrap credit" style="padding-top:0">
-  <div>조합: bilibili 공략 작성자들(영상마다 출처 표시) · 정리·판정·스크린샷 인식: <a href="https://github.com/dazauzai/ak-sweep" target="_blank" rel="noopener">ak-sweep</a>(MIT) · 게임 자료·그림: Hypergryph · 한국어 번역: 한국어 오버레이 프로젝트. 비공식 도구.</div>
+  <div>조합: bilibili 공략 작성자들(영상마다 출처 표시) · 정리·판정·스크린샷 인식: <a href="https://github.com/dazauzai/ak-sweep" target="_blank" rel="noopener">ak-sweep</a>(MIT) · 라운드 수입표: <a href="https://github.com/LBEILC/StrongholdAssistant" target="_blank" rel="noopener">StrongholdAssistant</a>(Apache-2.0) · 게임 자료·그림: Hypergryph · 한국어 번역: 한국어 오버레이 프로젝트. 비공식 도구.</div>
 </footer>
