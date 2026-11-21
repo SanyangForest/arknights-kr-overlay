@@ -46,6 +46,83 @@ WHEN_KO = {
 }
 HAN = re.compile(r"[一-鿿]")
 
+# ---- 단계 → 대략 라운드 (게임 옆에서 '지금 라운드' 표시용, 어림값) ----
+_CN = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
+_N = r"[0-9一二三四五六七八九十]+"
+R_LV = {1: (1, 1), 2: (2, 3), 3: (4, 6), 4: (7, 9), 5: (10, 12), 6: (13, 15)}   # 본(레벨) → 라운드 기본값
+
+
+def _num(x):
+    if x.isdigit():
+        return int(x)
+    if x.startswith("十"):
+        return 10 + (_CN.get(x[1:], 0) if len(x) > 1 else 0)
+    if "十" in x:
+        a, b = x.split("十")
+        return _CN[a] * 10 + (_CN.get(b, 0) if b else 0)
+    return _CN.get(x, 0)
+
+
+def stage_rounds(label, when=""):
+    """단계 이름(중국어 원문)에서 대략 라운드 [시작, 끝]. 때와 상관없는 묶음(중첩 카드·부가 맹약 등)은 None."""
+    t = (label or "") + " " + (when or "")
+    if "号位" in t:
+        return None
+    lv = r"[一二三四五六1-6]"
+    m = re.search(rf"({_N})\s*[–\-~～到至/／]\s*({_N})\s*回合", t)
+    if m:
+        return [_num(m.group(1)), _num(m.group(2))]
+    m = re.search(rf"({_N})\s*[、，,]\s*({_N})\s*回合", t)
+    if m:
+        return [_num(m.group(1)), _num(m.group(2))]
+    m = re.search(rf"第?\s*({_N})\s*回合\s*起", t)
+    if m:
+        return [_num(m.group(1)), 15]
+    m = re.search(rf"({_N})\s*回合\s*前", t)
+    if m:
+        end = max(1, _num(m.group(1)) - 1)
+        lvm = re.search(rf"({lv})\s*(?=本|阶)", t)
+        return [min(R_LV[_num(lvm.group(1))][0], end), end] if lvm else [1, end]
+    m = re.search(rf"前\s*({_N})\s*回合", t)
+    if m:
+        return [1, _num(m.group(1))]
+    m = re.search(rf"第\s*({_N})\s*回合\s*到", t)
+    if m:
+        a = _num(m.group(1))
+        return [a, a + 4]
+    m = re.search(rf"(?:第\s*)?({_N})\s*回合", t)
+    if m:
+        a = _num(m.group(1))
+        return [a, a]
+    m = re.search(rf"({lv})\s*(?:到|～|~|–|-|、|，|碰)\s*({lv})\s*(?:本|阶)?", t)
+    if m and re.search(r"本|阶|碰", t):
+        a, b = _num(m.group(1)), _num(m.group(2))
+        return [R_LV[min(a, b)][0], R_LV[max(a, b)][1]]
+    lvs = [_num(x) for x in re.findall(rf"({lv})\s*(?=本|阶)", t)]
+    if lvs:
+        lo = 1 if re.search(r"开局|低本|前\s*[一二三四五六]\s*本|到\s*[一二三四五六]\s*本", t) else min(lvs)
+        if "后" in t and re.search(r"升\s*[一二三四五六]\s*本\s*后", t):
+            return [R_LV[max(lvs)][0], 15]
+        return [R_LV[lo][0], R_LV[max(lvs)][1]]
+    if re.search(r"前中期", t):
+        return [1, 9]
+    if re.search(r"前期|开局|低本|最先", t):
+        return [1, 6]
+    if re.search(r"中后期", t):
+        return [8, 12]
+    if re.search(r"中期", t):
+        return [6, 10]
+    if re.search(r"后期|成型|大成|结局|最终|终端|boss|BOSS|通关|究极|打\s*boss", t):
+        return [11, 15]
+    if re.search(r"道中", t):
+        return [4, 12]
+    return None
+
+
+# 갈아타기·막혔을 때 문장 고르기 (번역문 기준)
+PIVOT_STRONG = re.compile(r"안 나오면|안 오면|못 찾으면|못 잡으면|계속 안|안 와도|안 나와도|돌아가|변경|포기|억지로|갈아|전환|대신")
+PIVOT_WEAK = re.compile(r"없으면|안 나왔|없을 때")
+
 
 def load_js(name, var=None):
     s = (SW / name).read_text(encoding="utf-8")
@@ -178,6 +255,49 @@ def main():
                     cores.append(n)
         return cores
 
+    # 자체 편성(외원) 추천 문장: 오퍼레이터 이름 근처의 '五阶/六阶'로 넣을 칸을 읽음
+    DIY_NONE = re.compile(r"自选编队[（(]?外援[)）]?什么都不选|不需要自选编队|不要带自选编队|五阶自选位不建议放外援")
+
+    def diy_info(b, names):
+        text = json.dumps(b, ensure_ascii=False)
+        used = [n for n in names if n in exts and n not in ops]
+        out_ops = []
+        for n in used:
+            m = (re.search(re.escape(n) + r"[^。；;\"]{0,14}?([五六])阶", text)
+                 or re.search(r"([五六])阶[^。；;\"]{0,10}?" + re.escape(n), text))
+            out_ops.append({"n": n, "t": (5 if m.group(1) == "五" else 6) if m else 0})
+        none = bool(DIY_NONE.search(text))
+        opt = any("可不带" in (st.get("label") or "") for st in (b.get("stages") or []) + (b.get("extras") or [])
+                  if set((st.get("ops") or [])) & set(used))
+        return {"ops": out_ops, "none": none, "opt": opt} if out_ops or none else None
+
+    def pivots(x):
+        keys = set(x["carry"]) | set(x["cores"])
+        key_ko = [name_ko(n) for n in keys]
+        lines = list(x["notes"]) + ([x["pinned"]] if x["pinned"] else []) + list(x["shop"])
+        for st in x["stages"] + x["extras"]:
+            lines += st["notes"]
+        scored = []
+        for i, ln in enumerate(lines):
+            if len(ln) > 170 or "스킬" in ln:
+                continue
+            sc = (3 if PIVOT_STRONG.search(ln) else 0) + (1 if PIVOT_WEAK.search(ln) else 0)
+            if sc == 0:
+                continue
+            sc += 2 if any(k and k in ln for k in key_ko) else 0
+            sc += 1 if re.search(r"\d+\s*(라운드|레벨)", ln) else 0
+            scored.append((-sc, i, ln))
+        scored.sort()
+        seen, res = set(), []
+        for sc, i, ln in scored:
+            if -sc < 3 or ln in seen:
+                continue
+            seen.add(ln)
+            res.append(ln)
+            if len(res) == 4:
+                break
+        return res
+
     band_icon = {}
     builds, untranslated = [], []
     # 한 영상에 조합 여러 개(한 장 정리 영상 등)면 즐겨찾기를 조합 수로 나눠 순위에 씀
@@ -207,6 +327,7 @@ def main():
                     "short": ts.get("short") or st.get("short") or "",
                     "comp": ts.get("comp") or st.get("comp") or "",
                     "when": WHEN_KO.get(st.get("when"), st.get("when") or ""),
+                    "r": stage_rounds(st.get("label"), st.get("when")),
                     "ops": st.get("ops") or [], "bench": st.get("bench") or [],
                     "equip": [{"op": e.get("op") or "", "items": [name_ko(x) for x in e.get("items") or []]}
                               for e in st.get("equip") or []],
@@ -225,6 +346,14 @@ def main():
         for st in b["stages"] + (b.get("extras") or []):
             names.update(st.get("ops") or [])
             names.update(st.get("bench") or [])
+        ordered = []
+        for st in b["stages"] + (b.get("extras") or []):
+            for n in (st.get("ops") or []) + (st.get("bench") or []):
+                if n not in ordered:
+                    ordered.append(n)
+        for n in b.get("carry") or []:
+            if n not in ordered:
+                ordered.append(n)
         src_info = b.get("source") or {}
         vid = src_info.get("bvid") or b.get("bvid") or b["id"]
         builds.append({
@@ -234,11 +363,21 @@ def main():
             "shop": t.get("shop") or b["shop"], "notes": t.get("notes") or b.get("notes") or [],
             "stages": stages("stages"), "extras": stages("extras"),
             "cores": stack_cores(b, names), "noFinal": bool(b.get("noFinal")), "cond": t.get("cond"),
+            "diy": diy_info(b, ordered),
             "src": {"author": src_info.get("author", ""), "bvid": src_info.get("bvid") or b.get("bvid", ""),
                     "title": src_info.get("title", ""), "date": (src_info.get("published") or "")[:10],
                     "fav": src_info.get("fav") or 0, "play": src_info.get("play") or 0,
                     "n": per_video[vid], "share": round((src_info.get("fav") or 0) / per_video[vid])},
         })
+    for x in builds:
+        x["pivots"] = pivots(x)
+    diy_tier = {}
+    for x in builds:
+        for o in (x["diy"] or {}).get("ops", []):
+            if o["t"]:
+                diy_tier.setdefault(o["n"], {}).setdefault(o["t"], 0)
+                diy_tier[o["n"]][o["t"]] += 1
+    diy_tier = {n: max(c, key=c.get) for n, c in diy_tier.items()}
     left = [x["id"] for x in builds if HAN.search(json.dumps({k: x[k] for k in ("title", "summary", "shop", "notes")},
                                                                ensure_ascii=False))]
     groups = [{"id": g["id"], "takes": g["takes"]} for g in builds_js["groups"]]
@@ -266,7 +405,7 @@ def main():
         "statsAsOf": stats[-1] if stats else "",
         "aksweep": (SW / "VERSION").read_text(encoding="utf-8").strip() if (SW / "VERSION").exists() else "",
         "bonds": bonds, "ops": ops, "ext": exts, "avatars": avatars, "bands": band_icon,
-        "builds": builds, "groups": groups, "strats": strats,
+        "builds": builds, "groups": groups, "strats": strats, "diyTier": diy_tier,
         "meta": {"asOf": meta_tr.get("asOf", ""), "nations": meta_tr.get("nations") or {}, "builds": meta_tr.get("builds") or {}},
         "fixedBans": [{"label": "낮은 난이도(표준·극속·규정 1~4)", "bonds": g["bonds"]}
                       for g in (ext.get("rules") or {}).get("fixedBans") or []],
