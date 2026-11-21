@@ -1,0 +1,671 @@
+<title>위수 협의 도우미</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;700&family=IBM+Plex+Mono:wght@500&display=swap">
+<style>
+/* 배치: 좁으면 한 줄(밴 → 추천 → 상세는 덮는 창), 넓으면 왼쪽 밴·추천 / 오른쪽 상세. 게임 옆 분할 화면 1/3 폭이 기준 */
+:root{
+  --bg:#eef2f4; --panel:#ffffff; --sunk:#e3e9ec; --line:#cfd8dd; --fg:#14202a; --muted:#566673;
+  --accent:#0a7f93; --accent-ink:#ffffff; --accent-soft:#d5eef2;
+  --ok:#1d7f45; --ok-soft:#dcf1e4; --warn:#a76a00; --warn-soft:#f8ead0; --bad:#c0392b; --bad-soft:#f7dcd8;
+  --t1:#8a96a0; --t2:#4f9a5a; --t3:#3a7fc2; --t4:#8b5cc4; --t5:#c99a1a; --t6:#d4602a;
+  --font:"IBM Plex Sans KR",system-ui,-apple-system,"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,"SFMono-Regular",Consolas,monospace;
+  --r:8px;
+}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){
+  --bg:#0e1418; --panel:#151d23; --sunk:#0b1014; --line:#26333c; --fg:#e4ecf1; --muted:#8a9aa6;
+  --accent:#3cc3d6; --accent-ink:#06262c; --accent-soft:#12343b;
+  --ok:#4cc27a; --ok-soft:#14301f; --warn:#e3a94a; --warn-soft:#352812; --bad:#f07466; --bad-soft:#3a1915;
+  --t1:#7f8c96; --t2:#5fb36b; --t3:#5b9de0; --t4:#a97fe0; --t5:#e0b43c; --t6:#ec7b45;
+  color-scheme:dark } }
+:root[data-theme="dark"]{
+  --bg:#0e1418; --panel:#151d23; --sunk:#0b1014; --line:#26333c; --fg:#e4ecf1; --muted:#8a9aa6;
+  --accent:#3cc3d6; --accent-ink:#06262c; --accent-soft:#12343b;
+  --ok:#4cc27a; --ok-soft:#14301f; --warn:#e3a94a; --warn-soft:#352812; --bad:#f07466; --bad-soft:#3a1915;
+  --t1:#7f8c96; --t2:#5fb36b; --t3:#5b9de0; --t4:#a97fe0; --t5:#e0b43c; --t6:#ec7b45;
+  color-scheme:dark }
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--fg);font:14px/1.5 var(--font);word-break:keep-all;overflow-wrap:anywhere}
+button{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);z-index:10;background:var(--panel)}
+.top{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background:var(--panel);border-bottom:1px solid var(--line);
+  padding-block:8px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));
+  display:flex;align-items:center;gap:8px}
+.top h1{font-size:15px;font-weight:700;margin:0;letter-spacing:-.01em;white-space:nowrap}
+.top .meta{font-size:12px;color:var(--muted);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.btn{border:1px solid var(--line);background:var(--panel);border-radius:999px;padding:5px 12px;font-size:13px;cursor:pointer;white-space:nowrap}
+.btn:hover{border-color:var(--accent)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:500}
+.lnk{border:0;background:none;color:var(--accent);padding:0;cursor:pointer;font-size:13px;text-decoration:underline;text-underline-offset:2px}
+.wrap{padding-block:12px 32px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));
+  display:grid;gap:16px;grid-template-columns:minmax(0,1fr);max-width:1180px;margin:0 auto}
+@media (min-width:820px){ .wrap{grid-template-columns:minmax(330px,420px) minmax(0,1fr);align-items:start}
+  #detail{position:sticky;top:calc(env(safe-area-inset-top,0px) + 58px);max-height:calc(100vh - 74px);overflow:auto} }
+.col{display:grid;gap:16px;min-width:0}
+h2{font-size:13px;font-weight:700;margin:0;letter-spacing:.02em;color:var(--muted)}
+.sec{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:12px;display:grid;gap:10px;min-width:0}
+.sechead{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.sechead .sp{flex:1}
+.hint{font-size:12px;color:var(--muted)}
+/* 맹약 칩 */
+.bgrp{display:grid;gap:6px}
+.bgrp .lab{font-size:11px;color:var(--muted);letter-spacing:.08em}
+.chips{display:grid;grid-template-columns:repeat(auto-fill,minmax(84px,1fr));gap:6px}
+.bchip{display:flex;align-items:center;gap:5px;border:1px solid var(--line);background:var(--panel);border-radius:6px;padding:4px 6px;cursor:pointer;
+  font-size:13px;min-height:34px;text-align:left;position:relative}
+.bchip img{width:22px;height:22px;flex:none;border-radius:50%;background:var(--ok);padding:2px}
+.bchip.core img{background:var(--accent)}
+.bchip.ban{background:var(--bad-soft);border-color:var(--bad);color:var(--bad)}
+.bchip.ban span{text-decoration:line-through;text-decoration-thickness:2px}
+.bchip.ban img{background:var(--muted);filter:grayscale(1);opacity:.6}
+.bchip.ban::after{content:"✕";position:absolute;right:5px;top:50%;transform:translateY(-50%);font-size:11px;font-weight:700}
+.status{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;font-size:13px}
+.status b{font-family:var(--mono);font-weight:500}
+.note{border-radius:6px;padding:7px 10px;font-size:13px;background:var(--sunk)}
+.note.ok{background:var(--ok-soft);color:var(--ok)} .note.warn{background:var(--warn-soft);color:var(--warn)} .note.bad{background:var(--bad-soft);color:var(--bad)}
+.drop{outline:2px dashed var(--accent);outline-offset:-6px}
+.banEdit{display:grid;gap:10px}
+.banSum{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.banSum .bn{display:inline-flex;align-items:center;gap:4px;border-radius:999px;padding:2px 9px 2px 3px;background:var(--bad-soft);color:var(--bad);font-size:13px}
+.banSum .bn img{width:20px;height:20px;border-radius:50%;background:var(--muted);filter:grayscale(1);padding:2px}
+.banSum .sp{flex:1}
+/* 추천 카드 */
+.cards{display:grid;gap:8px}
+.card{border:1px solid var(--line);border-radius:var(--r);background:var(--panel);padding:10px 12px;display:grid;gap:5px;cursor:pointer;text-align:left;width:100%;
+  border-left-width:4px}
+.card:hover{border-color:var(--accent)}
+.card.sel{box-shadow:0 0 0 2px var(--accent)}
+.card.l0{border-left-color:var(--ok)} .card.l1{border-left-color:var(--warn)} .card.l2{border-left-color:var(--bad)} .card.ln{border-left-color:var(--line)}
+.card .t{display:flex;gap:8px;align-items:flex-start}
+.card .t b{flex:1;min-width:0;font-size:15px;line-height:1.35}
+.pill{font-size:11px;font-weight:700;border-radius:999px;padding:2px 8px;white-space:nowrap}
+.pill.l0{background:var(--ok-soft);color:var(--ok)} .pill.l1{background:var(--warn-soft);color:var(--warn)} .pill.l2{background:var(--bad-soft);color:var(--bad)}
+.line{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:13px;color:var(--muted);align-items:center}
+.line .k{color:var(--muted)} .line .v{color:var(--fg)}
+.strat{display:inline-flex;align-items:center;gap:4px;color:var(--fg)}
+.strat img{width:20px;height:20px;border-radius:4px}
+.why{font-size:12.5px} .why.l1{color:var(--warn)} .why.l2{color:var(--bad)}
+.foot{font-size:12px;color:var(--muted);display:flex;gap:10px;flex-wrap:wrap}
+.foot .num{font-family:var(--mono)}
+.more{justify-self:start}
+details.rest>summary{cursor:pointer;font-size:13px;color:var(--muted);padding:4px 0}
+details.rest[open]>summary{margin-bottom:8px}
+/* 상세 */
+#detail .empty{color:var(--muted);font-size:13px}
+.dhead{display:grid;gap:6px}
+.dhead h3{margin:0;font-size:18px;line-height:1.35;text-wrap:balance}
+.back{display:none}
+.takes{display:flex;gap:6px;flex-wrap:wrap}
+.take{border:1px solid var(--line);background:var(--panel);border-radius:999px;padding:3px 10px;font-size:12.5px;cursor:pointer;display:inline-flex;align-items:center;gap:5px}
+.take i{width:7px;height:7px;border-radius:50%;display:inline-block;background:var(--line)}
+.take.l0 i{background:var(--ok)} .take.l1 i{background:var(--warn)} .take.l2 i{background:var(--bad)}
+.take.on{border-color:var(--accent);background:var(--accent-soft)}
+.dsec{display:grid;gap:6px;border-top:1px solid var(--line);padding-top:10px}
+.dsec h4{margin:0;font-size:12px;color:var(--muted);letter-spacing:.06em;font-weight:700}
+.summary{margin:0;max-width:65ch}
+ol.shop{margin:0;padding-left:20px;display:grid;gap:2px}
+ol.shop li::marker{font-family:var(--mono);color:var(--muted)}
+.stage{display:grid;gap:5px;padding:8px 0}
+.stage+.stage{border-top:1px dashed var(--line)}
+.stage .sh{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
+.stage .sh b{font-size:14px}
+.stage .comp{font-size:12px;color:var(--muted)}
+.ops{display:flex;flex-wrap:wrap;gap:5px}
+.op{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line);border-left:3px solid var(--tc,var(--line));border-radius:6px;
+  padding:2px 7px 2px 2px;font-size:12.5px;background:var(--panel);max-width:100%}
+.op img{width:26px;height:26px;border-radius:4px;flex:none;background:var(--sunk)}
+.op .tg{font-size:10.5px;font-weight:700;border-radius:4px;padding:0 4px;background:var(--accent-soft);color:var(--accent)}
+.op .tg.c{background:var(--warn-soft);color:var(--warn)}
+.op.out{opacity:.55} .op.out .nm{text-decoration:line-through;text-decoration-thickness:2px;color:var(--bad)}
+.op.bench{border-style:dashed}
+ul.notes{margin:0;padding-left:18px;font-size:13px;color:var(--muted);display:grid;gap:2px}
+.cond{display:grid;gap:4px;font-size:13px}
+.cond .ok{color:var(--ok)} .cond .bad{color:var(--bad)}
+.legend{display:flex;gap:10px;flex-wrap:wrap;font-size:11.5px;color:var(--muted)}
+.credit{font-size:11.5px;color:var(--muted);line-height:1.6}
+.credit a,.src a{color:var(--accent)}
+.toast{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--fg);color:var(--bg);
+  padding:8px 14px;border-radius:999px;font-size:13px;z-index:30;max-width:calc(100% - 32px)}
+@media (max-width:819px){
+  #detail.open{position:fixed;inset:0;z-index:20;background:var(--bg);overflow:auto;border:0;border-radius:0;
+    padding-block:calc(env(safe-area-inset-top,0px) + 10px) calc(env(safe-area-inset-bottom,0px) + 24px);
+    padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+  #detail:not(.open){display:none}
+  .back{display:inline-flex;justify-self:start}
+  body.lock{overflow:hidden}
+}
+@media (prefers-reduced-motion:no-preference){ .card,.bchip,.take{transition:border-color .12s,background-color .12s} }
+</style>
+
+<header class="top">
+  <h1>위수 협의 도우미</h1>
+  <span class="meta" id="meta"></span>
+  <button class="btn primary" id="shotBtn" type="button">스크린샷</button>
+  <button class="btn" id="resetBtn" type="button">새 판</button>
+</header>
+<input type="file" id="shotFile" accept="image/*" hidden>
+
+<main class="wrap">
+  <div class="col">
+    <section class="sec" id="banSec" aria-labelledby="banH">
+      <div class="sechead"><h2 id="banH">이번 판 금지 맹약</h2><span class="sp"></span><span class="hint">눌러서 표시 · 스크린샷으로 자동</span></div>
+      <div id="shotNote" hidden></div>
+      <div class="banSum" id="banSum" hidden></div>
+      <div class="banEdit" id="banEdit">
+        <div class="bgrp"><div class="lab">핵심 맹약</div><div class="chips" id="coreChips"></div></div>
+        <div class="bgrp"><div class="lab">부가 맹약</div><div class="chips" id="extraChips"></div></div>
+        <div class="status" id="banStatus"></div>
+      </div>
+    </section>
+    <section class="sec" aria-labelledby="listH">
+      <div class="sechead"><h2 id="listH">할 만한 조합</h2><span class="sp"></span><span class="hint" id="listHint"></span></div>
+      <div class="cards" id="cards"></div>
+    </section>
+  </div>
+  <section class="sec" id="detail" aria-live="polite"></section>
+</main>
+<div class="toast" id="toast" hidden></div>
+
+<script>
+window.GARRISON = /*__GARRISON_DATA__*/null;
+</script>
+<script>
+(function(){
+"use strict";
+const D = window.GARRISON;
+if(!D){ document.getElementById("cards").textContent = "데이터가 없습니다. build_garrison.py 로 만든 out/garrison.html 을 여세요."; return; }
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const store = {
+  get(k, d){ try{ const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); }catch(e){ return d; } },
+  set(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} }
+};
+const BONDS = new Map(D.bonds.map(b => [b.zh, b]));
+const OPS = new Map(Object.entries(D.ops));
+const EXT = new Map(Object.entries(D.ext));
+const BUILDS = new Map(D.builds.map(b => [b.id, b]));
+const GROUPS = D.groups.map(g => ({id: g.id, takes: g.takes.map(t => BUILDS.get(t)).filter(Boolean)})).filter(g => g.takes.length);
+const GROUP_OF = new Map(); GROUPS.forEach(g => g.takes.forEach(b => GROUP_OF.set(b.id, g)));
+const isCore = zh => (BONDS.get(zh) || {}).kind === "core";
+const bondKo = zh => (BONDS.get(zh) || {}).ko || zh;
+const opKo = zh => (OPS.get(zh) || EXT.get(zh) || {}).ko || zh;
+
+let banned = new Set(store.get("garrison.ban", []).filter(x => BONDS.has(x)));
+let selId = store.get("garrison.sel", null); if(selId && !BUILDS.has(selId)) selId = null;
+let showAll = false, shotNote = null;
+let banOpen = !banned.size;   // 금지를 다 넣으면 한 줄로 접어서 추천이 바로 보이게 (분할 화면용)
+const saveBan = () => store.set("garrison.ban", [...banned]);
+
+/* ---------- 판정 (ak-sweep 本局禁用 규칙) ----------
+   오퍼레이터: 핵심 맹약이 있으면 그게 전부 금지될 때, 없으면 부가 맹약이 전부 금지될 때 빠짐. 자체 편성은 핵심 맹약 기준.
+   등급 0 할 만함 / 1 주의(부가 맹약 일부 금지, 쓰는 카드 일부 빠짐) / 2 어려움(핵심 맹약 금지, 완성 조합의 중첩 핵심이 빠짐,
+   완성 조합 절반 이상 빠짐, 작성자가 밝힌 조건에 걸림) */
+function isOut(name){
+  if(!banned.size) return false;
+  const o = OPS.get(name);
+  if(o){ const core = o.b.filter(isCore); if(core.length) return core.every(b => banned.has(b));
+    const ex = o.b.filter(b => BONDS.has(b) && !isCore(b)); return ex.length > 0 && ex.every(b => banned.has(b)); }
+  const e = EXT.get(name);
+  if(e){ const core = e.b.filter(isCore); return core.length > 0 && core.every(b => banned.has(b)); }
+  return false;
+}
+function namesOf(b){
+  const m = new Map();
+  for(const st of b.stages) for(const n of [...st.ops, ...st.bench]) if(!m.has(n)) m.set(n, st.short || st.label);
+  for(const x of b.extras) for(const n of x.ops) if(!m.has(n)) m.set(n, x.short || "선택");
+  return m;
+}
+function condFails(c){
+  if(!c) return [];
+  const f = [];
+  for(const b of c.requireBonds || []) if(banned.has(b)) f.push(bondKo(b) + " 금지");
+  for(const g of c.requireAnyBonds || []) if(g.length && g.every(b => banned.has(b))) f.push(g.map(bondKo).join("·") + " 모두 금지");
+  for(const n of c.requireOps || []) if((OPS.has(n) || EXT.has(n)) && isOut(n)) f.push(opKo(n) + " 안 나옴");
+  // 맹약·오퍼레이터 섞인 '하나라도 있으면 됨' (예: 아케인·신속 중 하나, 아니면 오올헤약)
+  for(const g of c.requireAny || []){ const ok = g.some(x => BONDS.has(x) ? !banned.has(x) : (OPS.has(x) || EXT.has(x)) ? !isOut(x) : true);
+    if(!ok) f.push(g.map(x => BONDS.has(x) ? bondKo(x) : opKo(x)).join("·") + " 모두 없음"); }
+  for(const g of c.requireAnyOps || []){ const k = g.filter(n => OPS.has(n) || EXT.has(n)); if(k.length && k.every(isOut)) f.push(k.map(opKo).join("·") + " 모두 안 나옴"); }
+  return f;
+}
+const judged = new Map();
+function judge(b){
+  if(judged.has(b.id)) return judged.get(b.id);
+  const names = namesOf(b);
+  const bondsHit = b.bonds.filter(x => banned.has(x)), coreHit = bondsHit.filter(isCore);
+  const out = banned.size ? [...names.keys()].filter(isOut) : [];
+  const main = new Set(b.stages.flatMap(st => [...st.ops, ...st.bench]));
+  const outMain = out.filter(n => main.has(n));
+  const last = b.noFinal ? null : ([...b.stages].reverse().find(st => st.ops.length) || null);
+  const lastOut = last ? last.ops.filter(n => out.includes(n)) : [];
+  const cores = lastOut.filter(n => b.cores.includes(n));
+  const half = !!last && lastOut.length * 2 >= last.ops.length && lastOut.length > 0;
+  const cf = condFails(b.cond);
+  const level = !banned.size ? -1 : (coreHit.length || cores.length || half || cf.length) ? 2 : (bondsHit.length || outMain.length) ? 1 : 0;
+  const r = {level, bondsHit, coreHit, out, outMain, last, lastOut, cores, cf, names};
+  judged.set(b.id, r); return r;
+}
+function whyText(r){
+  const p = [];
+  if(r.coreHit.length) p.push("핵심 맹약 " + r.coreHit.map(bondKo).join("·") + " 금지");
+  if(r.cf.length) p.push("작성자 조건: " + r.cf.join(", "));
+  if(r.cores.length) p.push("중첩 핵심 " + r.cores.map(opKo).join("·") + " 안 나옴");
+  const rest = r.out.filter(n => !r.cores.includes(n));
+  if(rest.length) p.push((r.cores.length ? "그 밖에 " : "") + rest.slice(0, 4).map(opKo).join(", ") + (rest.length > 4 ? " 외 " + (rest.length - 4) + "명" : "") + " 안 나옴");
+  else { const eb = r.bondsHit.filter(x => !r.coreHit.includes(x)); if(eb.length) p.push(eb.map(bondKo).join("·") + " 금지 (쓰는 카드는 다 나옴)"); }
+  if(r.last && r.lastOut.length) p.push("완성 조합 " + r.lastOut.length + "/" + r.last.ops.length + "명 빠짐");
+  return p.join(" · ");
+}
+const fav = b => (b.src && b.src.fav) || 0;
+function bestTake(g){
+  let best = null;
+  for(const b of g.takes){ const r = judge(b);
+    if(!best || r.level < best.r.level || (r.level === best.r.level && ((r.lastOut.length - best.r.lastOut.length) || (r.out.length - best.r.out.length) || (fav(best.b) - fav(b))) < 0)) best = {b, r}; }
+  return best;
+}
+const LEVEL = [["l0", "할 만함"], ["l1", "주의"], ["l2", "어려움"]];
+
+/* ---------- 그리기 ---------- */
+function avatar(n){ const o = OPS.get(n) || EXT.get(n); return o && o.a >= 0 ? D.avatars[o.a] : ""; }
+function opChip(n, opt){
+  opt = opt || {}; const o = OPS.get(n), e = EXT.get(n), ko = opKo(n), av = avatar(n), out = banned.size && isOut(n);
+  const tier = o ? o.t : (e ? 6 : 0);
+  const tags = (opt.core ? '<span class="tg c" title="중첩 핵심">핵심</span>' : "") + (opt.carry ? '<span class="tg" title="최종 딜러">딜러</span>' : "");
+  return '<span class="op' + (out ? " out" : "") + (opt.bench ? " bench" : "") + '" style="--tc:var(--t' + tier + ')" title="' + esc(ko + (tier ? " · " + tier + "티어" : "") + (e ? " · 자체 편성" : "") + (out ? " · 이번 판 안 나옴" : "")) + '">' +
+    (av ? '<img src="' + av + '" alt="" loading="lazy">' : "") + '<span class="nm">' + esc(ko) + '</span>' + tags + '</span>';
+}
+function stratHtml(b, withNote){
+  return b.strategies.map(s => '<span class="strat">' + (D.bands[s.zh] ? '<img src="' + D.bands[s.zh] + '" alt="">' : "") + esc(s.ko) +
+    (withNote && s.note ? ' <span class="hint">(' + esc(s.note) + ')</span>' : "") + '</span>').join(withNote ? "<br>" : " / ");
+}
+function renderBans(){
+  const chip = b => '<button type="button" class="bchip' + (b.kind === "core" ? " core" : "") + (banned.has(b.zh) ? " ban" : "") + '" data-ban="' + esc(b.zh) + '" aria-pressed="' + banned.has(b.zh) + '">' +
+    (b.icon ? '<img src="' + b.icon + '" alt="">' : "") + '<span>' + esc(b.ko) + '</span></button>';
+  $("coreChips").innerHTML = D.bonds.filter(b => b.kind === "core" && b.n).map(chip).join("");
+  $("extraChips").innerHTML = D.bonds.filter(b => b.kind !== "core" && b.n).map(chip).join("");
+  const nOut = [...OPS.keys()].filter(isOut).length;
+  $("banStatus").innerHTML = (banned.size ? '<span>금지 <b>' + banned.size + '</b> · 오퍼레이터 <b>' + nOut + '</b>/' + OPS.size + '명 안 나옴</span><button type="button" class="btn" data-banclose="1">완료</button>' : '<span class="hint">금지된 맹약을 누르거나 판 시작 화면 스크린샷을 불러오세요.</span>') +
+    (D.fixedBans || []).map((g, i) => '<button type="button" class="lnk" data-fixed="' + i + '">' + esc(g.label) + ' 고정 금지 ' + g.bonds.length + '개 넣기</button>').join("");
+  const open = banOpen || !banned.size;
+  $("banEdit").hidden = !open; $("banSum").hidden = open;
+  if(!open) $("banSum").innerHTML = D.bonds.filter(b => banned.has(b.zh)).map(b => '<span class="bn">' + (b.icon ? '<img src="' + b.icon + '" alt="">' : "") + esc(b.ko) + '</span>').join("") +
+    '<span class="sp"></span><span class="hint">오퍼레이터 ' + nOut + '명 안 나옴</span><button type="button" class="btn" data-banopen="1">고치기</button>';
+  const n = $("shotNote");
+  if(shotNote){ n.hidden = false; n.className = "note " + shotNote[0]; n.textContent = shotNote[1]; } else n.hidden = true;
+}
+function card(g, best){
+  const b = best.b, r = best.r, lv = r.level < 0 ? null : LEVEL[r.level];
+  const carry = b.carry.length ? '<span><span class="k">딜러</span> <span class="v">' + esc(b.carry.map(opKo).join(", ")) + '</span></span>' : "";
+  const why = lv && r.level > 0 ? '<div class="why ' + lv[0] + '">' + esc(whyText(r)) + '</div>' : "";
+  return '<button type="button" class="card ' + (lv ? lv[0] : "ln") + (selId && GROUP_OF.get(selId) === g ? " sel" : "") + '" data-open="' + esc(b.id) + '">' +
+    '<div class="t"><b>' + esc(b.title) + '</b>' + (lv ? '<span class="pill ' + lv[0] + '">' + lv[1] + '</span>' : "") + '</div>' +
+    '<div class="line"><span><span class="k">전략</span> ' + stratHtml(b) + '</span>' + carry + '</div>' +
+    '<div class="line">' + b.bonds.map(x => '<span' + (banned.has(x) ? ' style="color:var(--bad);text-decoration:line-through"' : "") + '>' + esc(bondKo(x)) + '</span>').join("") + '</div>' +
+    why +
+    '<div class="foot">' + (g.takes.length > 1 ? '<span>같은 계열 ' + g.takes.length + '개</span>' : "") + '<span>★ <span class="num">' + fav(b).toLocaleString() + '</span></span><span>' + esc(b.src.author) + '</span></div>' +
+  '</button>';
+}
+function renderList(){
+  judged.clear();
+  const rows = GROUPS.map(g => ({g, best: bestTake(g)}));
+  rows.sort((x, y) => (x.best.r.level - y.best.r.level) || (x.best.r.lastOut.length - y.best.r.lastOut.length) || (x.best.r.out.length - y.best.r.out.length) || (fav(y.best.b) - fav(x.best.b)));
+  let html = "";
+  if(!banned.size){
+    $("listHint").textContent = "인기순";
+    html = '<div class="note">금지 맹약을 넣으면 이번 판 기준으로 다시 정렬해요.</div>' + rows.slice(0, showAll ? rows.length : 5).map(x => card(x.g, x.best)).join("") +
+      (rows.length > 5 ? '<button type="button" class="btn more" data-more="1">' + (showAll ? "접기" : "나머지 " + (rows.length - 5) + "개 보기") + '</button>' : "");
+  } else {
+    const c = [0, 1, 2].map(l => rows.filter(x => x.best.r.level === l));
+    $("listHint").textContent = "할 만함 " + c[0].length + " · 주의 " + c[1].length + " · 어려움 " + c[2].length;
+    const ok = c[0].concat(c[1]), top = ok.slice(0, showAll ? ok.length : 5);
+    html = (top.length ? top.map(x => card(x.g, x.best)).join("") : '<div class="note bad">이번 판에 깔끔하게 되는 조합이 없어요. 아래 \'어려움\'에서 덜 빠진 것을 고르세요.</div>') +
+      (ok.length > 5 ? '<button type="button" class="btn more" data-more="1">' + (showAll ? "접기" : "나머지 " + (ok.length - 5) + "개 보기") + '</button>' : "") +
+      (c[2].length ? '<details class="rest"><summary>어려움 ' + c[2].length + '개</summary><div class="cards">' + c[2].map(x => card(x.g, x.best)).join("") + '</div></details>' : "");
+  }
+  $("cards").innerHTML = html;
+}
+function stageHtml(st, b){
+  const carry = new Set(b.carry), cores = new Set(b.cores);
+  const ops = st.ops.map(n => opChip(n, {core: cores.has(n), carry: carry.has(n)})).join("") + st.bench.map(n => opChip(n, {bench: true})).join("");
+  const eq = st.equip.filter(e => e.items.length).map(e => (e.op ? esc(opKo(e.op)) + ": " : "장비: ") + esc(e.items.join(" + "))).join(" · ");
+  return '<div class="stage"><div class="sh"><b>' + esc(st.label) + '</b>' + (st.when ? '<span class="hint">' + esc(st.when) + '</span>' : "") + '</div>' +
+    (st.comp ? '<div class="comp">' + esc(st.comp) + '</div>' : "") +
+    (ops ? '<div class="ops">' + ops + '</div>' : "") +
+    (st.bench.length ? '<div class="hint">점선 = 정비 구역에 둠</div>' : "") +
+    (eq ? '<div class="hint">' + eq + '</div>' : "") +
+    (st.notes.length ? '<ul class="notes">' + st.notes.map(x => '<li>' + esc(x) + '</li>').join("") + '</ul>' : "") + '</div>';
+}
+function renderDetail(openIt){
+  const el = $("detail");
+  const b = selId && BUILDS.get(selId);
+  if(!b){ el.innerHTML = '<div class="empty">왼쪽에서 조합을 누르면 고를 전략, 레벨업 타이밍, 단계별 오퍼레이터가 여기에 나와요. 이번 판에 안 나오는 오퍼레이터는 줄이 그어져요.</div>'; el.classList.remove("open"); document.body.classList.remove("lock"); return; }
+  const r = judge(b), lv = r.level < 0 ? null : LEVEL[r.level], g = GROUP_OF.get(b.id);
+  const takes = g && g.takes.length > 1 ? '<div class="takes" role="tablist">' + g.takes.map(t => { const tr = judge(t);
+    return '<button type="button" role="tab" class="take ' + (tr.level >= 0 ? LEVEL[tr.level][0] : "") + (t.id === b.id ? " on" : "") + '" data-open="' + esc(t.id) + '" aria-selected="' + (t.id === b.id) + '"><i></i>' + esc(t.title) + '</button>'; }).join("") + '</div>' : "";
+  const cond = b.cond && b.cond.text ? '<div class="dsec"><h4>할 수 있는 조건 (작성자)</h4><div class="cond"><div>' + esc(b.cond.text) + '</div>' +
+    (banned.size ? (r.cf.length ? '<div class="bad">✕ ' + esc(r.cf.join(", ")) + '</div>' : '<div class="ok">✓ 이번 판은 조건에 맞아요</div>') : "") + '</div></div>' : "";
+  const src = b.src.bvid ? '<a href="https://www.bilibili.com/video/' + esc(b.src.bvid) + '" target="_blank" rel="noopener">영상 보기</a>' : "";
+  el.innerHTML = '<button type="button" class="btn back" data-close="1">← 목록</button>' +
+    '<div class="dhead"><h3>' + esc(b.title) + '</h3>' +
+      (lv ? '<div><span class="pill ' + lv[0] + '">' + lv[1] + '</span>' + (r.level > 0 ? ' <span class="why ' + lv[0] + '">' + esc(whyText(r)) + '</span>' : "") + '</div>' : "") +
+      takes + '</div>' +
+    '<div class="dsec"><p class="summary">' + esc(b.summary) + '</p></div>' +
+    '<div class="dsec"><h4>고를 전략</h4><div>' + stratHtml(b, true) + '</div>' + (b.take ? '<div class="hint">' + esc(b.take) + '</div>' : "") + '</div>' +
+    cond +
+    (b.shop.length ? '<div class="dsec"><h4>레벨업 운영</h4><ol class="shop">' + b.shop.map(x => '<li>' + esc(x) + '</li>').join("") + '</ol></div>' : "") +
+    '<div class="dsec"><h4>단계별 편성</h4><div class="legend"><span>왼쪽 색 = 티어</span><span>핵심 = 중첩 핵심</span><span>줄 그음 = 이번 판 안 나옴</span></div>' + b.stages.map(st => stageHtml(st, b)).join("") + '</div>' +
+    (b.extras.length ? '<div class="dsec"><h4>골라 넣을 카드</h4>' + b.extras.map(st => stageHtml(st, b)).join("") + '</div>' : "") +
+    (b.notes.length || b.pinned ? '<details class="dsec"><summary><h4 style="display:inline">작성자 메모</h4></summary><ul class="notes">' + (b.pinned ? '<li>' + esc(b.pinned) + '</li>' : "") + b.notes.map(x => '<li>' + esc(x) + '</li>').join("") + '</ul></details>' : "") +
+    '<div class="dsec src credit">출처: ' + esc(b.src.author) + (b.src.date ? " · " + esc(b.src.date) : "") + ' · ★ ' + fav(b).toLocaleString() + (src ? " · " + src : "") + '</div>';
+  // 좁은 화면: 사용자가 누를 때만 덮는 창으로 연다 (다시 그릴 때는 열림 상태 유지)
+  if(openIt && matchMedia("(max-width:819px)").matches){ el.classList.add("open"); document.body.classList.add("lock"); el.scrollTop = 0; }
+}
+function renderMeta(){
+  $("meta").textContent = "조합 " + D.builds.length + "개 · bilibili 통계 " + (D.statsAsOf || "?");
+}
+function render(){ renderBans(); renderList(); renderDetail(); renderMeta(); }
+let toastT = 0;
+function toast(t){ const el = $("toast"); el.textContent = t; el.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => el.hidden = true, 2400); }
+
+/* ---------- 스크린샷으로 금지 맹약 읽기 ----------
+   ak-sweep(github.com/dazauzai/ak-sweep, MIT) 의 截图识别 코드를 옮긴 것.
+   판 시작 화면: 밝은 초록 원 = 사용 가능, 어두운 회색 원 = 금지. 초록 원으로 격자를 잡고, 칸마다 아이콘 모양을 맹약 아이콘과 비교.
+   전부 이 브라우저 안에서 계산하고, 그림은 어디에도 올리지 않음. */
+const SHOT_N = 28;
+function shotNorm(mask, w, h){
+  let x0 = w, y0 = h, x1 = -1, y1 = -1, cnt = 0;
+  for(let y = 0; y < h; y++) for(let x = 0; x < w; x++) if(mask[y * w + x]){ cnt++; if(x < x0) x0 = x; if(x > x1) x1 = x; if(y < y0) y0 = y; if(y > y1) y1 = y; }
+  if(cnt < 12) return null;
+  const cw = x1 - x0 + 1, ch = y1 - y0 + 1, k = (SHOT_N - 2) / Math.max(cw, ch);
+  const nw = Math.max(1, Math.round(cw * k)), nh = Math.max(1, Math.round(ch * k));
+  const out = new Uint8Array(SHOT_N * SHOT_N), ox = (SHOT_N - nw) >> 1, oy = (SHOT_N - nh) >> 1;
+  for(let ty = 0; ty < nh; ty++) for(let tx = 0; tx < nw; tx++){
+    const ax = Math.floor(x0 + tx / k), bx = Math.max(ax + 1, Math.ceil(x0 + (tx + 1) / k));
+    const ay = Math.floor(y0 + ty / k), by = Math.max(ay + 1, Math.ceil(y0 + (ty + 1) / k));
+    let sum = 0, c = 0;
+    for(let sy = ay; sy < by && sy <= y1; sy++) for(let sx = ax; sx < bx && sx <= x1; sx++){ sum += mask[sy * w + sx]; c++; }
+    if(c && sum / c > 0.5) out[(oy + ty) * SHOT_N + ox + tx] = 1;
+  }
+  return out;
+}
+let shotRefs = null;
+function shotLoadRefs(){
+  if(!shotRefs) shotRefs = Promise.all(D.bonds.filter(b => b.icon).map(b => new Promise(res => {
+    const im = new Image();
+    im.onload = () => { const c = document.createElement("canvas"); c.width = im.naturalWidth; c.height = im.naturalHeight;
+      const g = c.getContext("2d"); g.drawImage(im, 0, 0);
+      const d = g.getImageData(0, 0, c.width, c.height).data, m = new Uint8Array(c.width * c.height);
+      for(let i = 0; i < m.length; i++) m[i] = d[i * 4 + 3] > 128 ? 1 : 0;
+      res([b.zh, shotNorm(m, c.width, c.height)]); };
+    im.onerror = () => res([b.zh, null]);
+    im.src = b.icon;
+  }))).then(a => new Map(a.filter(x => x[1])));
+  return shotRefs;
+}
+function shotSolve(A, B){
+  const m = B.length, M = A.map((r, i) => r.concat([B[i]]));
+  for(let i = 0; i < m; i++){ let p = i; for(let r = i + 1; r < m; r++) if(Math.abs(M[r][i]) > Math.abs(M[p][i])) p = r;
+    if(Math.abs(M[p][i]) < 1e-12) return null; [M[i], M[p]] = [M[p], M[i]];
+    for(let r = 0; r < m; r++){ if(r === i) continue; const f = M[r][i] / M[i][i]; for(let c = i; c <= m; c++) M[r][c] -= f * M[i][c]; } }
+  return M.map((r, i) => r[m] / r[i]);
+}
+function shotHomog(rows, Ys){
+  const A = [], B = [];
+  for(let i = 0; i < 8; i++){ A.push(new Array(8).fill(0)); B.push(0); }
+  const add = (row, rhs) => { for(let i = 0; i < 8; i++){ for(let j = 0; j < 8; j++) A[i][j] += row[i] * row[j]; B[i] += row[i] * rhs; } };
+  let n = 0;
+  rows.forEach((r, k) => { const Y = Ys[k]; for(const p of r){ const X = p.c; n++;
+    add([X, Y, 1, 0, 0, 0, -X * p.u, -Y * p.u], p.u); add([0, 0, 0, X, Y, 1, -X * p.v, -Y * p.v], p.v); } });
+  if(n < 5) return null;
+  const h = shotSolve(A, B); if(!h) return null;
+  let err = 0; rows.forEach((r, k) => { const Y = Ys[k]; for(const p of r){ const X = p.c, z = h[6] * X + h[7] * Y + 1;
+    err += Math.pow((h[0] * X + h[1] * Y + h[2]) / z - p.u, 2) + Math.pow((h[3] * X + h[4] * Y + h[5]) / z - p.v, 2); } });
+  return {h, err: err / n};
+}
+function shotRender(src, h, cmax, Ys){
+  const U = 130, X0 = -1.6, X1 = Math.max(cmax, 9) + 0.8, Y0 = -0.9, Y1 = Ys[Ys.length - 1] + 2.8;
+  const OW = Math.round((X1 - X0) * U), OH = Math.min(4000, Math.round((Y1 - Y0) * U)), out = document.createElement("canvas"); out.width = OW; out.height = OH;
+  const og = out.getContext("2d", {willReadFrequently: true}), od = og.createImageData(OW, OH), o = od.data, {px, W, H, f} = src;
+  for(let oy = 0; oy < OH; oy++){ const Y = Y0 + oy / U;
+    for(let ox = 0; ox < OW; ox++){ const X = X0 + ox / U, z = h[6] * X + h[7] * Y + 1, u = (h[0] * X + h[1] * Y + h[2]) / z, v = (h[3] * X + h[4] * Y + h[5]) / z, q = (oy * OW + ox) * 4;
+      o[q + 3] = 255; const uu = u * f, vv = v * f; if(uu < 0 || vv < 0 || uu >= W - 1 || vv >= H - 1) continue;
+      const x0 = uu | 0, y0 = vv | 0, fx = uu - x0, fy = vv - y0, a = (y0 * W + x0) * 4, b = a + 4, c = a + W * 4, d = c + 4;
+      for(let ch = 0; ch < 3; ch++) o[q + ch] = (px[a + ch] * (1 - fx) + px[b + ch] * fx) * (1 - fy) + (px[c + ch] * (1 - fx) + px[d + ch] * fx) * fy; } }
+  og.putImageData(od, 0, 0);
+  return out;
+}
+function shotAspect(cv){
+  const W = cv.width, H = cv.height, n = W * H, px = cv.getContext("2d", {willReadFrequently: true}).getImageData(0, 0, W, H).data;
+  const green = new Uint8Array(n), seen = new Uint8Array(n), rs = [], stack = [];
+  for(let i = 0; i < n; i++){ const r = px[i * 4], g = px[i * 4 + 1], b = px[i * 4 + 2]; green[i] = (g > 90 && g - r > 45 && b - r > 15) ? 1 : 0; }
+  for(let i = 0; i < n; i++){ if(!green[i] || seen[i]) continue;
+    let x0 = W, y0 = H, x1 = 0, y1 = 0, area = 0; seen[i] = 1; stack.push(i);
+    while(stack.length){ const q = stack.pop(), x = q % W, y = (q / W) | 0; area++;
+      if(x < x0) x0 = x; if(x > x1) x1 = x; if(y < y0) y0 = y; if(y > y1) y1 = y;
+      for(const t of [q - 1, q + 1, q - W, q + W]) if(t >= 0 && t < n && green[t] && !seen[t] && Math.abs((t % W) - x) <= 1){ seen[t] = 1; stack.push(t); } }
+    const w = x1 - x0 + 1, h = y1 - y0 + 1;
+    if(w > 40 && w < 120 && h > 20 && area > 0.4 * w * h) rs.push(h / w); }
+  if(rs.length < 4) return null;
+  rs.sort((p, q) => p - q); return rs[rs.length >> 1];
+}
+/* 휴대폰으로 화면을 찍은 사진(기울어짐·색 틀어짐)을 반듯하게 펴서 다시 읽기 */
+function shotRectify(img, flip){
+  const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+  const sc = Math.min(1, 1400 / Math.max(iw, ih)), W = Math.round(iw * sc), H = Math.round(ih * sc), n = W * H;
+  const cv = document.createElement("canvas"); cv.width = W; cv.height = H;
+  const g = cv.getContext("2d", {willReadFrequently: true}); g.imageSmoothingQuality = "high"; g.drawImage(img, 0, 0, W, H);
+  const px = g.getImageData(0, 0, W, H).data;
+  for(let ch = 0; ch < 3; ch++){ const hist = new Uint32Array(256); for(let i = 0; i < n; i++) hist[px[i * 4 + ch]]++;
+    let lo = 0, hi = 255, acc = 0; for(let v = 0; v < 256; v++){ acc += hist[v]; if(acc > n * 0.01){ lo = v; break; } }
+    acc = 0; for(let v = 255; v >= 0; v--){ acc += hist[v]; if(acc > n * 0.002){ hi = v; break; } }
+    const k = 255 / Math.max(40, hi - lo); for(let i = 0; i < n; i++){ const q = i * 4 + ch; px[q] = Math.max(0, Math.min(255, (px[q] - lo) * k)); } }
+  const green = new Uint8Array(n);
+  for(let i = 0; i < n; i++){ const r = px[i * 4], gg = px[i * 4 + 1], b = px[i * 4 + 2]; green[i] = (gg > 90 && gg - r > 45 && b - r > 15) ? 1 : 0; }
+  const seen = new Uint8Array(n), blobs = [], stack = [];
+  for(let i = 0; i < n; i++){ if(!green[i] || seen[i]) continue;
+    let x0 = W, y0 = H, x1 = 0, y1 = 0, area = 0, sx = 0, sy = 0; seen[i] = 1; stack.push(i);
+    while(stack.length){ const q = stack.pop(), x = q % W, y = (q / W) | 0; area++; sx += x; sy += y;
+      if(x < x0) x0 = x; if(x > x1) x1 = x; if(y < y0) y0 = y; if(y > y1) y1 = y;
+      for(let dy = -1; dy <= 1; dy++) for(let dx = -1; dx <= 1; dx++){ const xx = x + dx, yy = y + dy;
+        if(xx < 0 || yy < 0 || xx >= W || yy >= H) continue; const t = yy * W + xx; if(green[t] && !seen[t]){ seen[t] = 1; stack.push(t); } } }
+    const w = x1 - x0 + 1, h = y1 - y0 + 1;
+    if(w >= 8 && h >= 8 && w / h > 0.6 && w / h < 1.67 && area > 0.35 * w * h) blobs.push({x: sx / area, y: sy / area, w: (w + h) / 2}); }
+  if(blobs.length < 8) return null;
+  const med = a => { const t = a.slice().sort((p, q) => p - q); return t[t.length >> 1]; };
+  const ws = blobs.map(b => b.w).sort((p, q) => p - q), p90 = ws[Math.min(ws.length - 1, Math.floor(ws.length * 0.9))];
+  const Dm = med(ws.filter(w => w >= 0.6 * p90)), bs = blobs.filter(b => b.w > 0.7 * Dm && b.w < 1.45 * Dm);
+  if(bs.length < 8) return null;
+  const angs = [];
+  for(const a of bs){ let best = null, bd = 1e9;
+    for(const b of bs){ if(a === b) continue; const d = Math.hypot(b.x - a.x, b.y - a.y); if(d > 0.9 * Dm && d < 2.4 * Dm && d < bd){ bd = d; best = b; } }
+    if(best){ let t = Math.atan2(best.y - a.y, best.x - a.x); if(t <= -Math.PI / 2) t += Math.PI; if(t > Math.PI / 2) t -= Math.PI; angs.push(t); } }
+  if(angs.length < 5) return null;
+  const bins = new Array(36).fill(0); for(const t of angs) bins[Math.min(35, Math.floor((t + Math.PI / 2) / Math.PI * 36))]++;
+  const pk = bins.indexOf(Math.max(...bins)), near = angs.filter(t => Math.abs(Math.floor((t + Math.PI / 2) / Math.PI * 36) - pk) <= 1);
+  const th = med(near) + (flip ? Math.PI : 0);
+  const cs = Math.cos(th), sn = Math.sin(th);
+  const pts = bs.map(b => ({u: b.x, v: b.y, x: b.x * cs + b.y * sn, y: -b.x * sn + b.y * cs})).sort((p, q) => p.x - q.x);
+  let rows = [];
+  for(const p of pts){ let best = null, bd = 0.6 * Dm;
+    for(const r of rows){ const d = Math.abs(p.y - r[r.length - 1].y); if(d < bd){ bd = d; best = r; } }
+    if(best) best.push(p); else rows.push([p]); }
+  rows = rows.sort((p, q) => med(p.map(t => t.y)) - med(q.map(t => t.y)));
+  const multi = rows.filter(r => r.length >= 2); if(multi.length < 1) return null;
+  const yOf = r => med(r.map(t => t.y)), ylo = yOf(multi[0]) - 4 * Dm, yhi = yOf(multi[multi.length - 1]) + 4 * Dm;
+  rows = rows.filter(r => r.length >= 2 || (yOf(r) > ylo && yOf(r) < yhi));
+  if(rows.length < 2) return null;
+  const gaps = []; for(const r of rows) for(let i = 1; i < r.length; i++) gaps.push(Math.hypot(r[i].u - r[i - 1].u, r[i].v - r[i - 1].v));
+  gaps.sort((p, q) => p - q); const base = gaps[Math.floor(gaps.length * 0.2)], S0 = med(gaps.filter(d => d > 0.75 * base && d < 1.3 * base));
+  for(const r of rows){ let c = 0, sl = S0; r[0].c = 0;
+    for(let i = 1; i < r.length; i++){ const d = Math.hypot(r[i].u - r[i - 1].u, r[i].v - r[i - 1].v), k = Math.max(1, Math.round(d / sl)); c += k; r[i].c = c; if(k === 1) sl = 0.5 * sl + 0.5 * d; } }
+  const ref = rows.reduce((p, q) => q.length > p.length ? q : p), fitX = c => {
+    const m = ref.length >= 4 ? 3 : 2, A = [], B = [];
+    for(let i = 0; i < m; i++){ A.push(new Array(m).fill(0)); B.push(0); }
+    for(const p of ref) for(let i = 0; i < m; i++){ for(let j = 0; j < m; j++) A[i][j] += Math.pow(p.c, i + j); B[i] += p.x * Math.pow(p.c, i); }
+    const co = shotSolve(A, B); return co ? co.reduce((s, k, i) => s + k * Math.pow(c, i), 0) : ref[0].x + c * S0; };
+  for(const r of rows){ if(r === ref) continue; let bestS = 0, bestE = 1e18;
+    for(let s = -12; s <= 12; s++){ let e = 0; for(const p of r) e += Math.abs(p.x - fitX(p.c + s)); if(e < bestE){ bestE = e; bestS = s; } }
+    for(const p of r) p.c += bestS; }
+  const cmin = Math.min(...rows.flatMap(r => r.map(p => p.c)));
+  for(const r of rows) for(const p of r) p.c -= cmin;
+  rows = rows.map(r => r.filter(p => p.c <= 9)).filter(r => r.length);
+  const cmax = Math.max(...rows.flatMap(r => r.map(p => p.c)));
+  const LAY = [0, 2.44, 4.12], ry = rows.map(r => med(r.map(t => t.y)));
+  let best = null;
+  for(let s0 = 0; s0 < 3; s0++){ const idx = [s0]; let e = 0, ok = true;
+    for(let k = 1; k < rows.length; k++){ const gap = (ry[k] - ry[k - 1]) / S0, last = idx[idx.length - 1]; let bj = -1, be = 0.7;
+      for(let j = last + 1; j < 3; j++){ const d = Math.abs(LAY[j] - LAY[last] - gap); if(d < be){ be = d; bj = j; } }
+      if(bj < 0){ ok = false; break; } idx.push(bj); e += be; }
+    if(ok && (!best || e < best.e)) best = {idx, e}; }
+  if(!best) return null;
+  let Ys = best.idx.map(j => LAY[j]);
+  for(let it = 0; it < 2; it++){ const H0 = shotHomog(rows, Ys); if(!H0) break; const h = H0.h; let drop = 0;
+    rows = rows.map((r, k) => r.filter(p => { const z = h[6] * p.c + h[7] * Ys[k] + 1, du = (h[0] * p.c + h[1] * Ys[k] + h[2]) / z - p.u, dv = (h[3] * p.c + h[4] * Ys[k] + h[5]) / z - p.v;
+      const bad = Math.hypot(du, dv) > 0.35 * S0; if(bad) drop++; return !bad; }));
+    const keep = rows.map(r => r.length > 0); Ys = Ys.filter((_, k) => keep[k]); rows = rows.filter(r => r.length);
+    if(!drop || rows.length < 2) break; }
+  if(rows.length < 2) return null;
+  const src = {px, W, H, f: 1};
+  let Hm = shotHomog(rows, Ys), out = null;
+  for(let pass = 0; pass < 3; pass++){
+    if(!Hm || Hm.err > 0.25 * S0 * S0) return null;
+    out = shotRender(src, Hm.h, cmax, Ys);
+    const asp = shotAspect(out); if(!asp || Math.abs(asp - 1) < 0.04) break;
+    for(let k = 0; k < Ys.length; k++) Ys[k] /= asp;
+    Hm = shotHomog(rows, Ys);
+  }
+  const gy = Ys.slice(); if(gy.length === 2){ if(gy[1] - gy[0] > 2.0) gy.push(gy[1] + 1.68); else gy.unshift(gy[0] - 2.44); }
+  if(out) out.grid = {D: 0.71 * 130, S: 130, cols: Array.from({length: 10}, (_, c) => (c + 1.6) * 130), ys: gy.map(y => (y + 0.9) * 130).filter(y => y > 0 && y < out.height)};
+  return out;
+}
+function shotDetect(img, refs, force, loose){
+  const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+  const big = Math.max(iw, ih), sc = force || Math.min(1, 1600 / big);
+  const W = Math.round(iw * sc), H = Math.round(ih * sc), n = W * H;
+  const cv = document.createElement("canvas"); cv.width = W; cv.height = H;
+  const g2 = cv.getContext("2d", {willReadFrequently: true}); g2.imageSmoothingQuality = "high"; g2.drawImage(img, 0, 0, W, H);
+  const px = g2.getImageData(0, 0, W, H).data, lum = new Float32Array(n), green = new Uint8Array(n);
+  { const hist = new Uint32Array(256); for(let i = 0; i < n; i++) hist[Math.max(px[i * 4], px[i * 4 + 1], px[i * 4 + 2])]++;
+    let acc = 0, p = 255; for(let v = 255; v >= 0; v--){ acc += hist[v]; if(acc > n * 0.005){ p = v; break; } }
+    if(p < 215 && p > 20){ const gain = Math.min(3, 240 / p); for(let i = 0; i < n * 4; i++) if((i & 3) !== 3) px[i] = Math.min(255, px[i] * gain); } }
+  for(let i = 0; i < n; i++){ const r = px[i * 4], g = px[i * 4 + 1], b = px[i * 4 + 2];
+    lum[i] = 0.299 * r + 0.587 * g + 0.114 * b; green[i] = (loose ? g > 90 && g - r > 45 && b - r > 15 : g > 130 && g - r > 55 && b > 80) ? 1 : 0; }
+  const med = a => { const t = a.slice().sort((x, y) => x - y); return t[t.length >> 1]; };
+  let Dm, S, cols, ys;
+  const seen = new Uint8Array(n), blobs = [], stack = [];
+  for(let i = 0; i < n; i++){ if(!green[i] || seen[i]) continue;
+    let x0 = W, y0 = H, x1 = 0, y1 = 0, area = 0, sx = 0, sy = 0; seen[i] = 1; stack.push(i);
+    while(stack.length){ const q = stack.pop(), x = q % W, y = (q / W) | 0; area++; sx += x; sy += y;
+      if(x < x0) x0 = x; if(x > x1) x1 = x; if(y < y0) y0 = y; if(y > y1) y1 = y;
+      for(let dy = -1; dy <= 1; dy++) for(let dx = -1; dx <= 1; dx++){ const xx = x + dx, yy = y + dy;
+        if(xx < 0 || yy < 0 || xx >= W || yy >= H) continue; const t = yy * W + xx; if(green[t] && !seen[t]){ seen[t] = 1; stack.push(t); } } }
+    const w = x1 - x0 + 1, h = y1 - y0 + 1;
+    if(w >= 12 && w / h > 0.75 && w / h < 1.33 && area > 0.3 * w * h) blobs.push({cx: sx / area, cy: sy / area, w}); }
+  if(img.grid){
+    const G = img.grid; Dm = G.D * sc; S = G.S * sc; cols = G.cols.map(x => x * sc); ys = G.ys.map(y => y * sc);
+    const ok = blobs.filter(b => b.w > 0.7 * Dm && b.w < 1.3 * Dm);
+    cols = cols.map(x => { const near = ok.filter(b => Math.abs(b.cx - x) < 0.3 * S); return near.length ? med(near.map(b => b.cx)) : x; });
+    ys = ys.map(y => { const near = ok.filter(b => Math.abs(b.cy - y) < 0.3 * S); return near.length ? med(near.map(b => b.cy)) : y; });
+  } else {
+    if(blobs.length < 2) return null;
+    const wsAll = blobs.map(b => b.w).sort((x, y) => x - y), p90 = wsAll[Math.min(wsAll.length - 1, Math.floor(wsAll.length * 0.9))];
+    Dm = med(blobs.map(b => b.w).filter(w => w >= 0.6 * p90)); const bs = blobs.filter(b => b.w > 0.8 * Dm && b.w < 1.25 * Dm);
+    if(!force && Dm < 80) return shotDetect(img, refs, Math.min(sc * 96 / Dm, 4000 / big), loose);
+    const rows = [];
+    for(const b of bs.slice().sort((x, y) => x.cy - y.cy)){ const last = rows[rows.length - 1];
+      if(last && Math.abs(last.y - b.cy) < Dm / 2){ last.xs.push(b.cx); last.y += (b.cy - last.y) / last.xs.length; } else rows.push({y: b.cy, xs: [b.cx]}); }
+    const diffs = [];
+    for(const r of rows){ const xs = r.xs.slice().sort((x, y) => x - y); for(let i = 1; i < xs.length; i++){ const d = xs[i] - xs[i - 1]; if(d > 1.1 * Dm && d < 1.8 * Dm) diffs.push(d); } }
+    S = diffs.length ? med(diffs) : 1.43 * Dm; const x0 = Math.min(...bs.map(b => b.cx)); cols = [];
+    for(let i = 0; i < 10; i++) if(x0 + i * S < W - Dm * 0.3) cols.push(x0 + i * S);
+    ys = rows.map(r => r.y); const pit = [];
+    for(let i = 1; i < ys.length; i++){ const d = ys[i] - ys[i - 1]; if(d > 2.0 * Dm && d < 2.9 * Dm) pit.push(d); }
+    const P = pit.length ? med(pit) : 2.42 * Dm;
+    for(const y of ys.slice()){ const c = y + P; if(c < H - Dm * 0.3 && ys.every(v => Math.abs(c - v) > Dm / 2)) ys.push(c); }
+  }
+  const rad = 0.40 * Dm, R = Math.ceil(rad), side = 2 * R + 1, cells = [];
+  const pct = (a, q) => a[Math.min(a.length - 1, Math.floor(a.length * q))];
+  const KIND = new Map(D.bonds.map(b => [b.zh, b.kind]));
+  ys.forEach((cy, ri) => { for(const cx of cols){
+    const bx = Math.round(cx) - R, by = Math.round(cy) - R, lv = [], idx = []; let gs = 0;
+    for(let y = 0; y < side; y++) for(let x = 0; x < side; x++){ const X = bx + x, Y = by + y;
+      if(X < 0 || Y < 0 || X >= W || Y >= H || (X - cx) * (X - cx) + (Y - cy) * (Y - cy) > rad * rad) continue;
+      const q = Y * W + X; idx.push(y * side + x, q); lv.push(lum[q]); gs += green[q]; }
+    if(lv.length < 50) continue;
+    const sorted = Float32Array.from(lv).sort(); let thr, on;
+    if(gs / lv.length >= 0.3){ on = true; thr = (pct(sorted, 0.03) + pct(sorted, 0.5)) / 2; }
+    else { const p50 = pct(sorted, 0.5), p98 = pct(sorted, 0.98); if(p98 - p50 < 50 || p50 < 35) continue; on = false; thr = (p50 + p98) / 2; }
+    let cut = rad * rad;
+    if(loose && on){ const nb = R + 1, gr = new Float32Array(nb), tot = new Float32Array(nb);
+      for(let i = 0; i < idx.length; i += 2){ const x = idx[i] % side - R, y = (idx[i] / side | 0) - R, k = Math.min(R, Math.round(Math.hypot(x, y))); tot[k]++; gr[k] += green[idx[i + 1]]; }
+      let edge = R; for(let k = R; k > R * 0.5; k--){ if(tot[k] && gr[k] / tot[k] >= 0.5){ edge = k; break; } }
+      cut = Math.pow(Math.max(R * 0.6, edge - 1.5), 2); }
+    const mask = new Uint8Array(side * side);
+    for(let i = 0; i < idx.length; i += 2){ const x = idx[i] % side - R, y = (idx[i] / side | 0) - R; if(x * x + y * y > cut) continue;
+      mask[idx[i]] = (on ? lum[idx[i + 1]] < thr : lum[idx[i + 1]] > thr) ? 1 : 0; }
+    const m = shotNorm(mask, side, side); if(!m) continue;
+    const top = [];
+    for(const [name, ref] of refs){ if(img.grid && KIND.get(name) !== (ri === 0 ? "core" : "extra")) continue; let a = 0, u = 0; for(let i = 0; i < m.length; i++){ a += m[i] & ref[i]; u += m[i] | ref[i]; } top.push([a / Math.max(1, u), name]); }
+    top.sort((x, y) => y[0] - x[0]); cells.push({on, top});
+  } });
+  const pairs = []; cells.forEach((c, i) => c.top.slice(0, 3).forEach(t => pairs.push([t[0], i, t[1]]))); pairs.sort((x, y) => y[0] - x[0]);
+  const uc = new Set(), un = new Set(), res = {on: [], off: []};
+  const take = (i, name) => { uc.add(i); un.add(name); (cells[i].on ? res.on : res.off).push(name); };
+  for(const [s2, i, name] of pairs){ if(s2 < 0.45 || uc.has(i) || un.has(name)) continue; take(i, name); }
+  for(;;){ let best = null;
+    cells.forEach((c, i) => { if(uc.has(i)) return; const rest = c.top.filter(t => !un.has(t[1]));
+      if(!rest.length || rest[0][0] < 0.30 || rest[0][0] - (rest[1] ? rest[1][0] : 0) < 0.06) return;
+      if(!best || rest[0][0] > best[0]) best = [rest[0][0], i, rest[0][1]]; });
+    if(!best) break; take(best[1], best[2]); }
+  res.missing = [...refs.keys()].filter(k => !un.has(k));
+  return res;
+}
+function shotPick(file){
+  if(!file) return;
+  if(!/^image\//.test(file.type || "image/")){ toast("그림 파일이 아니에요"); return; }
+  const url = URL.createObjectURL(file), img = new Image();
+  shotNote = ["", "읽는 중…"]; renderBans();
+  img.onload = () => shotLoadRefs().then(refs => {
+    let res = null; try{ res = shotDetect(img, refs); }catch(e){}
+    const got = r => r ? r.on.length + r.off.length : 0;
+    if(!res || res.missing.length){
+      for(const flip of [false, true]){ try{ const c = shotRectify(img, flip), r2 = c && shotDetect(c, refs, 0, true); if(got(r2) > got(res)) res = r2; }catch(e){}
+        if(res && !res.missing.length) break; } }
+    URL.revokeObjectURL(url);
+    if(!res || got(res) < 8){ shotNote = ["bad", "못 읽었어요. 판 시작 때 '핵심 맹약'·'부가 맹약' 아이콘이 한 화면에 다 보이는 페이지를 캡처해 주세요. (금지 오퍼레이터 페이지 말고)"]; return render(); }
+    banned = new Set(res.off.filter(b => BONDS.has(b))); saveBan(); showAll = false; banOpen = false;
+    const miss = res.missing.filter(z => (BONDS.get(z) || {}).n);
+    shotNote = miss.length ? ["warn", "금지 " + banned.size + "개 읽음. 못 알아본 아이콘: " + miss.map(bondKo).join(", ") + " — 맞는지 확인하세요."] : ["ok", "금지 " + banned.size + "개 읽음. 틀린 게 있으면 '고치기'에서 눌러 바꾸세요."];
+    render();
+  });
+  img.onerror = () => { URL.revokeObjectURL(url); shotNote = ["bad", "그림을 열 수 없어요."]; render(); };
+  img.src = url;
+}
+
+/* ---------- 이벤트 ---------- */
+document.addEventListener("click", e => {
+  const t = e.target; let el;
+  if((el = t.closest("[data-ban]"))){ const z = el.dataset.ban; banned.has(z) ? banned.delete(z) : banned.add(z); saveBan(); shotNote = null; return render(); }
+  if(t.closest("[data-banclose]")){ banOpen = false; return renderBans(); }
+  if(t.closest("[data-banopen]")){ banOpen = true; return renderBans(); }
+  if((el = t.closest("[data-fixed]"))){ const g = D.fixedBans[+el.dataset.fixed]; g.bonds.forEach(z => BONDS.has(z) && banned.add(z)); saveBan(); return render(); }
+  if((el = t.closest("[data-open]"))){ selId = el.dataset.open; store.set("garrison.sel", selId); renderList(); return renderDetail(true); }
+  if(t.closest("[data-close]")){ $("detail").classList.remove("open"); document.body.classList.remove("lock"); return; }
+  if(t.closest("[data-more]")){ showAll = !showAll; return renderList(); }
+});
+$("shotBtn").addEventListener("click", () => { $("shotFile").value = ""; $("shotFile").click(); });
+$("shotFile").addEventListener("change", e => shotPick(e.target.files[0]));
+$("resetBtn").addEventListener("click", () => { banned = new Set(); saveBan(); shotNote = null; showAll = false; banOpen = true; render(); toast("새 판: 금지 맹약을 지웠어요"); });
+document.addEventListener("paste", e => { const it = [...(e.clipboardData || {}).items || []].find(i => i.type && i.type.startsWith("image/")); if(it){ e.preventDefault(); shotPick(it.getAsFile()); } });
+document.addEventListener("dragover", e => { if([...(e.dataTransfer || {}).types || []].includes("Files")){ e.preventDefault(); $("banSec").classList.add("drop"); } });
+document.addEventListener("dragleave", e => { if(!e.relatedTarget) $("banSec").classList.remove("drop"); });
+document.addEventListener("drop", e => { const f = [...(e.dataTransfer || {}).files || []].find(x => x.type.startsWith("image/")); if(f){ e.preventDefault(); $("banSec").classList.remove("drop"); shotPick(f); } });
+document.addEventListener("keydown", e => { if(e.key === "Escape" && $("detail").classList.contains("open")){ $("detail").classList.remove("open"); document.body.classList.remove("lock"); } });
+window.__garrison = {shotDetect, shotRectify, shotLoadRefs, shotPick, judge, banned: () => banned};
+render();
+})();
+</script>
+<footer class="wrap credit" style="padding-top:0">
+  <div>조합: bilibili 공략 작성자들(영상마다 출처 표시) · 정리·판정·스크린샷 인식: <a href="https://github.com/dazauzai/ak-sweep" target="_blank" rel="noopener">ak-sweep</a>(MIT) · 게임 자료·그림: Hypergryph · 한국어 번역: 한국어 오버레이 프로젝트. 비공식 도구.</div>
+</footer>
