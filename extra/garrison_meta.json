@@ -1,0 +1,41 @@
+{
+  "_doc": "위수 협의 도우미: 최고 난이도(혼자 = 규정 등급 20 / 4인 = 종극 시뮬레이션) 근거. 2026-11-21 웹 조사(bilibili 설명·고정 댓글·댓글, TapTap, 贴吧). 승률은 모두 작성자·댓글 본인 주장. nations.v: 2 강함, 1.5 보통~강함, 1 보통, 0 약함 (유넥티스 없이 기준). builds.top: solo/multi/both/multiOnly, builds.bad: 비추인 모드 목록.",
+  "asOf": "2026-11-21",
+  "nations": {
+    "阿戈尔": {"v": 2, "note": "강함. 글래디아·피스 전략으로 4레벨 에기르 3 + 고수·조력·결집으로 버티다 클레멘티아를 찾음. 클레멘티아가 없으면 보스 딜이 없고, 비행·횟수형 적에 약함"},
+    "莱塔尼亚": {"v": 2, "note": "강함. 리프레사·제시카 전략으로 라이타니엔 3 + 정밀 3 + 아케인 3 + 결집, 6명은 억지로 안 맞춤. 정밀·아케인이 둘 다 금지돼 오올헤약이 빠지면 무너짐, 결집이 없으면 종극 숨은 보스가 어려움"},
+    "乌萨斯": {"v": 1.5, "note": "보통~강함. 제시카 전략으로 우르수스 6 + 신속, 10라운드 전 토스카 → 탈룰라 마무리. 혼자 N20 기록이 가장 많음. 토스카가 11라운드까지 안 오면 갈아타기"},
+    "炎": {"v": 1.5, "note": "보통~강함(4인 종극). 두요야·바이슨 '걷는 염국': 염국 3~4 + 고수 3 + 결집 + 기민, 첸 더 던스트릭을 자체 편성 5티어에 넣고 조준경. 위·풍서·치우바이·와파린 등 필요한 카드가 많음"},
+    "伊比利亚": {"v": 1, "note": "보통. 웨이브는 잘 막지만 보스 딜이 약해 팀 보험 역할. 다마즈티 전략이 숨은 보스 근거가 가장 좋고, 정밀·아케인 금지면 빅마우스 모브·조력 쪽. 혼자는 비추 의견이 많음"},
+    "维多利亚": {"v": 1, "note": "보통(4인). 제시카·수수로 전략으로 제시카 더 리버레이티드 + 사리아 고수 빅토리아. 고수 금지나 제시카 더 리버레이티드·사리아를 못 찾으면 끝. 혼자 근거 없음"},
+    "叙拉古": {"v": 0, "note": "약함. 피구리노 전략 정밀 시라쿠사(6 + 정밀 3)만 통하고, 중반은 팀원이 버텨 줘야 함. 은신 적·출혈 숨은 보스에 약함"},
+    "谢拉格": {"v": 0, "note": "약함. 이번 시즌 하향. 그나마 스즈란 전략 고수·결집 쉐라그(5·6티어 없이)"},
+    "卡西米尔": {"v": 0, "note": "약함. '거대하고 못생긴 것 없이는 초중반을 못 버틴다'는 평, 혼자 20을 10번 해 9번 졌다는 댓글"},
+    "萨尔贡": {"v": 0, "note": "약함. 나라 조합으로는 운에 기댐. 야라·리프레사 전략으로 페페·오올헤약·파죰카를 잡는 부가 맹약 위주(사르곤 4)만 언급됨"}
+  },
+  "builds": {
+    "senran-buqu-lingqiao": {"top": "both", "note": "작성자: 최고 난이도에서 가장 쉽고 운을 덜 탄다", "url": "https://www.bilibili.com/video/BV1o8WR6CErt/"},
+    "senran-erben-buqu": {"top": "solo", "note": "작성자: N20 안정 통과", "url": "https://www.bilibili.com/video/BV1NkWq6kEC4/"},
+    "senran-juhe-xiefang": {"top": "multi", "note": "작성자: 종극 승률 80%", "url": "https://www.bilibili.com/video/BV1p6Wd6dEBn/"},
+    "senran-zhiniaoku": {"top": "multi", "note": "종극 시뮬레이션 보험용 공략", "url": "https://www.bilibili.com/video/BV1AJWo6FEDn/"},
+    "senran-yuanjian-qiji": {"top": "multi", "note": "최종 편성이 종극 통과 편성", "url": "https://www.bilibili.com/video/BV1VHWv6EEEy/"},
+    "senran-jingling-yuanjian": {"top": "multi", "note": "종극 실전 영상", "url": "https://www.bilibili.com/video/BV1HMWN61EV9/"},
+    "weiduoliya-susuluo-jianshou": {"top": "multi", "note": "최종 편성이 종극 통과 편성(고수 745·빅토리아 447)", "url": "https://www.bilibili.com/video/BV1jjWq68Eaz/"},
+    "yibiliya-sanben-jianshou": {"top": "both", "note": "작성자: 혼자 N20은 숨은 보스 승률 60% 정도, 일반 보스는 쉬움 → 4인 추천", "url": "https://www.bilibili.com/video/BV1WGWr6UEhb/"},
+    "yibiliya-bianxingzhe": {"top": "multi", "note": "다른 업로더가 종극 숨은 보스를 안정적으로 깬다고 함(高难 웨이브는 이베리아 6)", "url": "https://www.bilibili.com/video/BV1xdWV61Efg/"},
+    "chen-sanben-yuancheng": {"top": "multi", "note": "종극 14라운드 완성 편성(작은 채널)", "url": "https://www.bilibili.com/video/BV1xjWi6rEXH/"},
+    "fen-sipai-tuandui": {"top": "multiOnly", "note": "4인 전용 팀 운영. 작성자: 평소 승률의 2~3배", "url": "https://www.bilibili.com/video/BV1k3sV6zEU6/"},
+    "aegir-gladiia-suben": {"top": "both", "note": "작성자: 에기르만 안 밴되면 끝까지. 댓글: N20에서 글래디아면 클레멘티아가 거의 나옴", "url": "https://www.bilibili.com/video/BV1BeWm6ZEX9/"},
+    "yan-baisong-siben": {"top": "multi", "note": "댓글: 바이슨 염국 종극 승률 77%(본인 주장). 4인 추천", "url": "https://www.bilibili.com/video/BV1qzsG6hEhb/"},
+    "yan-duyaoye-juhe-lingqiao": {"top": "multi", "note": "같은 계열(두요야 걷는 염국)이 정밀·기민·아케인 모두 금지된 종극에서 숨은 보스 클리어", "url": "https://www.bilibili.com/video/BV1teWU6mEdb/"},
+    "yan-linglan-touziren": {"note": "댓글: 종극은 고정 팀이 아니면 어렵다 → 결집 3·고수 3으로 버티라는 조언"},
+    "xulagu-liuxu-jingzhun": {"top": "multi", "note": "4인 종극 기록 다수(시라쿠사 720 숨은 보스), 중반은 팀원이 버텨 줌", "url": "https://www.bilibili.com/video/BV1qkW66uEfB/"},
+    "ursus-aoshu-xunjie": {"top": "both", "note": "제시카 전략 우르수스 혼자 N20·4인 종극 기록 다수. '우르수스 + 오올헤약 + 신속 1명이면 혼자 N20 가능'", "url": "https://www.bilibili.com/video/BV1QTWP64E4A/"},
+    "ursus-lunyi-jiexika": {"top": "both", "note": "제시카 전략 우르수스 혼자 N20 기록(토스카가 일찍 오면 아케인 금지도 버팀)", "url": "https://www.bilibili.com/video/BV1AqWg6wE4u/"},
+    "fuzou-yiben": {"top": "multi", "note": "다른 업로더: 최강 분대 중 하나, 종극 교육 영상(조회 54만)", "url": "https://www.bilibili.com/video/BV1eDWM6CEGF/"},
+    "ursus-talula-hexin": {"bad": ["solo", "multi"], "note": "작성자: 최고 난이도가 아니면 아주 쉽지만, 고난도에서 안 풀린 판은 보스 딜이 약함"},
+    "weiduoliya-bianxingzhe": {"bad": ["solo", "multi"], "note": "작성자: 중·저난이도용, 4인 종극은 버거움"},
+    "aegir-miuersaisi-suben": {"bad": ["solo", "multi"], "note": "작성자: 승률 약 20%의 도박 조합"},
+    "kaxi-bailian-buqu": {"bad": ["solo"], "note": "댓글: 혼자 20을 10번 해서 9번 전멸, 4인에서만 도움"}
+  }
+}

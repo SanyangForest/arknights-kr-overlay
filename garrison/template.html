@@ -67,10 +67,35 @@ h2{font-size:13px;font-weight:700;margin:0;letter-spacing:.02em;color:var(--mute
 .note.ok{background:var(--ok-soft);color:var(--ok)} .note.warn{background:var(--warn-soft);color:var(--warn)} .note.bad{background:var(--bad-soft);color:var(--bad)}
 .drop{outline:2px dashed var(--accent);outline-offset:-6px}
 .banEdit{display:grid;gap:10px}
-.banSum{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.banSum,.sumRow{display:flex;gap:8px;align-items:center;min-width:0}
+.sc{display:flex;gap:6px;overflow-x:auto;flex:1;min-width:0;scrollbar-width:none}
+.sc::-webkit-scrollbar{display:none}
+/* 접힌 칸(금지·전략)은 제목줄 없이 한 줄 */
+.sec.mini{padding-block:6px}
+.sec.mini>.sechead{display:none}
+.lab0{font-size:12px;font-weight:700;color:var(--muted);white-space:nowrap}
+.qrow{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.sc>*{flex:none}
+.nw{white-space:nowrap}
 .banSum .bn{display:inline-flex;align-items:center;gap:4px;border-radius:999px;padding:2px 9px 2px 3px;background:var(--bad-soft);color:var(--bad);font-size:13px}
 .banSum .bn img{width:20px;height:20px;border-radius:50%;background:var(--muted);filter:grayscale(1);padding:2px}
-.banSum .sp{flex:1}
+/* 전략 고르기 */
+.schip{display:flex;align-items:center;gap:5px;border:1px solid var(--line);background:var(--panel);border-radius:6px;padding:3px 6px;cursor:pointer;
+  font-size:12.5px;min-height:34px;text-align:left}
+.schip img{width:24px;height:24px;border-radius:4px;flex:none}
+.schip span{flex:1;min-width:0}
+.schip i{font-style:normal;font-family:var(--mono);font-size:11px;color:var(--muted)}
+.schip.on{border-color:var(--accent);background:var(--accent-soft);box-shadow:inset 0 0 0 1px var(--accent)}
+.sn{display:inline-flex;align-items:center;gap:4px;border-radius:999px;padding:2px 9px 2px 3px;background:var(--accent-soft);font-size:12.5px}
+.sn img{width:20px;height:20px;border-radius:4px}
+.status .sp{flex:1}
+/* 난이도 전환 */
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:999px;overflow:hidden}
+.seg button{border:0;background:var(--panel);padding:3px 10px;font-size:12px;cursor:pointer;white-space:nowrap}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button.on{background:var(--accent);color:var(--accent-ink);font-weight:500}
+.ev{font-size:11px;font-weight:700;border-radius:4px;padding:0 5px;white-space:nowrap}
+.ev.ok{background:var(--ok-soft);color:var(--ok)} .ev.bad{background:var(--bad-soft);color:var(--bad)} .ev.warn{background:var(--warn-soft);color:var(--warn)}
 /* 추천 카드 */
 .cards{display:grid;gap:8px}
 .card{border:1px solid var(--line);border-radius:var(--r);background:var(--panel);padding:10px 12px;display:grid;gap:5px;cursor:pointer;text-align:left;width:100%;
@@ -89,6 +114,9 @@ h2{font-size:13px;font-weight:700;margin:0;letter-spacing:.02em;color:var(--mute
 .why{font-size:12.5px} .why.l1{color:var(--warn)} .why.l2{color:var(--bad)}
 .foot{font-size:12px;color:var(--muted);display:flex;gap:10px;flex-wrap:wrap}
 .foot .num{font-family:var(--mono)}
+.foot .bl{display:inline-flex;gap:6px;flex-wrap:wrap}
+.foot .x{color:var(--bad);text-decoration:line-through}
+.strat.gone{text-decoration:line-through;color:var(--bad)}
 .more{justify-self:start}
 details.rest>summary{cursor:pointer;font-size:13px;color:var(--muted);padding:4px 0}
 details.rest[open]>summary{margin-bottom:8px}
@@ -97,14 +125,33 @@ details.rest[open]>summary{margin-bottom:8px}
 .dhead{display:grid;gap:6px}
 .dhead h3{margin:0;font-size:18px;line-height:1.35;text-wrap:balance}
 .back{display:none}
-.takes{display:flex;gap:6px;flex-wrap:wrap}
-.take{border:1px solid var(--line);background:var(--panel);border-radius:999px;padding:3px 10px;font-size:12.5px;cursor:pointer;display:inline-flex;align-items:center;gap:5px}
+.takes{display:flex;gap:6px;flex-wrap:nowrap;overflow-x:auto;padding-bottom:2px;scrollbar-width:thin}
+.take{flex:none;border:1px solid var(--line);background:var(--panel);border-radius:999px;padding:3px 10px;font-size:12.5px;cursor:pointer;display:inline-flex;align-items:center;gap:5px}
 .take i{width:7px;height:7px;border-radius:50%;display:inline-block;background:var(--line)}
 .take.l0 i{background:var(--ok)} .take.l1 i{background:var(--warn)} .take.l2 i{background:var(--bad)}
 .take.on{border-color:var(--accent);background:var(--accent-soft)}
 .dsec{display:grid;gap:6px;border-top:1px solid var(--line);padding-top:10px}
 .dsec h4{margin:0;font-size:12px;color:var(--muted);letter-spacing:.06em;font-weight:700}
 .summary{margin:0;max-width:65ch}
+/* 지금 할 일 (게임 옆에서 한눈에) */
+.quick{display:grid;grid-template-columns:auto minmax(0,1fr);gap:7px 10px;align-items:start;background:var(--sunk);border-radius:var(--r);padding:8px 10px}
+.quick .qk{font-size:12px;color:var(--muted);font-weight:700;padding-top:2px;white-space:nowrap}
+.quick .qv{min-width:0;font-size:13px}
+.quick .lg{grid-column:1/-1}
+.quick a{color:var(--accent)}
+.clamp{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.faces{display:flex;flex-wrap:wrap;gap:4px}
+.face{position:relative;display:grid;justify-items:center;width:50px;gap:1px}
+.face img,.face .ph{width:40px;height:40px;border-radius:6px;background:var(--panel);border-bottom:3px solid var(--tc,var(--line));display:block}
+.face .nm{font-size:10.5px;line-height:1.25;max-width:50px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.face.carry img{outline:2px solid var(--accent);outline-offset:1px}
+.face .cd{position:absolute;top:-3px;right:2px;width:10px;height:10px;border-radius:50%;background:var(--warn);border:2px solid var(--sunk)}
+.face.out img{opacity:.35;filter:grayscale(1)} .face.out .nm{color:var(--bad);text-decoration:line-through}
+details.fold>summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:6px}
+details.fold>summary::-webkit-details-marker{display:none}
+details.fold>summary::before{content:"▸";color:var(--muted);font-size:11px;width:10px}
+details.fold[open]>summary::before{content:"▾"}
+details.fold>summary .hint{font-weight:400}
 ol.shop{margin:0;padding-left:20px;display:grid;gap:2px}
 ol.shop li::marker{font-family:var(--mono);color:var(--muted)}
 .stage{display:grid;gap:5px;padding:8px 0}
@@ -136,6 +183,13 @@ ul.notes{margin:0;padding-left:18px;font-size:13px;color:var(--muted);display:gr
   .back{display:inline-flex;justify-self:start}
   body.lock{overflow:hidden}
 }
+/* 가로 화면 분할처럼 키가 낮을 때: 여백을 줄여 카드가 더 보이게 */
+@media (max-height:560px){
+  .top{padding-block:4px} .top .meta{display:none}
+  .wrap{padding-block:8px 24px;gap:10px} .col{gap:10px}
+  .sec{padding:8px 10px;gap:6px}
+  .card{padding:7px 10px;gap:3px} .card .t b{font-size:14px}
+}
 @media (prefers-reduced-motion:no-preference){ .card,.bchip,.take{transition:border-color .12s,background-color .12s} }
 </style>
 
@@ -159,8 +213,12 @@ ul.notes{margin:0;padding-left:18px;font-size:13px;color:var(--muted);display:gr
         <div class="status" id="banStatus"></div>
       </div>
     </section>
+    <section class="sec" id="stratSec" aria-labelledby="stratH">
+      <div class="sechead"><h2 id="stratH">쓸 수 있는 전략</h2><span class="sp"></span><span class="hint" id="stratHint"></span></div>
+      <div id="stratBody"></div>
+    </section>
     <section class="sec" aria-labelledby="listH">
-      <div class="sechead"><h2 id="listH">할 만한 조합</h2><span class="sp"></span><span class="hint" id="listHint"></span></div>
+      <div class="sechead"><h2 id="listH">할 만한 조합</h2><span class="sp"></span><div class="seg" id="modeSeg" role="group" aria-label="난이도"></div><span class="hint" id="listHint"></span></div>
       <div class="cards" id="cards"></div>
     </section>
   </div>
@@ -197,6 +255,17 @@ let selId = store.get("garrison.sel", null); if(selId && !BUILDS.has(selId)) sel
 let showAll = false, shotNote = null;
 let banOpen = !banned.size;   // 금지를 다 넣으면 한 줄로 접어서 추천이 바로 보이게 (분할 화면용)
 const saveBan = () => store.set("garrison.ban", [...banned]);
+// 전략: 며칠마다 바뀌어서 판마다가 아니라 교체 주기마다 고름 (새 판에도 유지)
+const STRATS = D.strats || [];
+const STRAT_KO = new Map(STRATS.map(s => [s.zh, s.ko]));
+const stratSaved = store.get("garrison.strat", null) || {};
+let stratSet = new Set((stratSaved.list || []).filter(z => STRAT_KO.has(z)));
+let stratAt = stratSaved.at || 0, stratOpen = false;
+const saveStrat = () => { stratAt = Date.now(); store.set("garrison.strat", {list: [...stratSet], at: stratAt}); };
+// 난이도: 최고 난이도 근거(웹 조사, extra/garrison_meta.json)를 어느 쪽 기준으로 볼지
+const META = D.meta || {nations: {}, builds: {}};
+const MODES = [["solo", "혼자 N20"], ["multi", "4인 종극"], ["low", "낮은 난이도"]];
+let mode = store.get("garrison.mode", "solo"); if(!MODES.some(m => m[0] === mode)) mode = "solo";
 
 /* ---------- 판정 (ak-sweep 本局禁用 규칙) ----------
    오퍼레이터: 핵심 맹약이 있으면 그게 전부 금지될 때, 없으면 부가 맹약이 전부 금지될 때 빠짐. 자체 편성은 핵심 맹약 기준.
@@ -229,6 +298,21 @@ function condFails(c){
   for(const g of c.requireAnyOps || []){ const k = g.filter(n => OPS.has(n) || EXT.has(n)); if(k.length && k.every(isOut)) f.push(k.map(opKo).join("·") + " 모두 안 나옴"); }
   return f;
 }
+function stratUse(b){
+  const ss = b.strategies;
+  if(!ss.length) return {use: null, alt: false, none: false};
+  if(!stratSet.size) return {use: ss[0], alt: false, none: false};
+  const i = ss.findIndex(s => stratSet.has(s.zh));
+  return i < 0 ? {use: ss[0], alt: false, none: true} : {use: ss[i], alt: i > 0, none: false};
+}
+// 근거 점수: 이 난이도에서 통과 근거 +2, 나라 판정(강함 +1 … 약함 -1), 작성자 비추·4인 전용을 혼자로 -3
+function evid(b){
+  const m = META.builds[b.id] || {}, nat = b.bonds.find(isCore), nv = nat && META.nations[nat] ? META.nations[nat].v : null;
+  if(mode === "low") return {score: 0, top: false, bad: false, solo4: false, m, nat};
+  const top = !!m.top && (m.top === "both" || m.top === mode || (m.top === "solo" && mode === "multi") || (m.top === "multiOnly" && mode === "multi"));
+  const bad = (m.bad || []).includes(mode), solo4 = m.top === "multiOnly" && mode === "solo";
+  return {score: (top ? 2 : 0) + (nv == null ? 0 : nv - 1) - (bad ? 3 : 0) - (solo4 ? 3 : 0), top, bad, solo4, m, nat};
+}
 const judged = new Map();
 function judge(b){
   if(judged.has(b.id)) return judged.get(b.id);
@@ -242,12 +326,20 @@ function judge(b){
   const cores = lastOut.filter(n => b.cores.includes(n));
   const half = !!last && lastOut.length * 2 >= last.ops.length && lastOut.length > 0;
   const cf = condFails(b.cond);
-  const level = !banned.size ? -1 : (coreHit.length || cores.length || half || cf.length) ? 2 : (bondsHit.length || outMain.length) ? 1 : 0;
-  const r = {level, bondsHit, coreHit, out, outMain, last, lastOut, cores, cf, names};
+  const sr = stratUse(b), ev = evid(b);
+  let level = (coreHit.length || cores.length || half || cf.length) ? 2 : (bondsHit.length || outMain.length) ? 1 : 0;
+  if(sr.none) level = 2; else if(sr.alt) level = Math.max(level, 1);
+  if(ev.bad || ev.solo4) level = Math.max(level, 1);
+  if(!banned.size && !stratSet.size) level = -1;   // 아무것도 안 넣었으면 판정 없이 추천순
+  const r = {b, level, bondsHit, coreHit, out, outMain, last, lastOut, cores, cf, names, sr, ev};
   judged.set(b.id, r); return r;
 }
 function whyText(r){
   const p = [];
+  if(r.sr.none) p.push("필요한 전략 없음: " + r.b.strategies.map(s => s.ko).join("·"));
+  else if(r.sr.alt) p.push("대체 전략 " + r.sr.use.ko + " (원래 " + r.b.strategies[0].ko + ")");
+  if(r.ev.solo4) p.push("4인 전용");
+  if(r.ev.bad) p.push("최고 난이도엔 비추 (작성자)");
   if(r.coreHit.length) p.push("핵심 맹약 " + r.coreHit.map(bondKo).join("·") + " 금지");
   if(r.cf.length) p.push("작성자 조건: " + r.cf.join(", "));
   if(r.cores.length) p.push("중첩 핵심 " + r.cores.map(opKo).join("·") + " 안 나옴");
@@ -258,10 +350,13 @@ function whyText(r){
   return p.join(" · ");
 }
 const fav = b => (b.src && b.src.fav) || 0;
+const share = b => (b.src && (b.src.share != null ? b.src.share : b.src.fav)) || 0;   // 한 영상에 조합 여럿이면 나눈 값
+// 순서: 판정 등급 → 최고 난이도 근거 → 완성 조합에서 빠진 수 → 전체 빠진 수 → 즐겨찾기(나눈 값)
+const cmp = (x, y) => (x.r.level - y.r.level) || (y.r.ev.score - x.r.ev.score) || (x.r.lastOut.length - y.r.lastOut.length) ||
+  (x.r.out.length - y.r.out.length) || (share(y.b) - share(x.b));
 function bestTake(g){
   let best = null;
-  for(const b of g.takes){ const r = judge(b);
-    if(!best || r.level < best.r.level || (r.level === best.r.level && ((r.lastOut.length - best.r.lastOut.length) || (r.out.length - best.r.out.length) || (fav(best.b) - fav(b))) < 0)) best = {b, r}; }
+  for(const b of g.takes){ const c = {b, r: judge(b)}; if(!best || cmp(c, best) < 0) best = c; }
   return best;
 }
 const LEVEL = [["l0", "할 만함"], ["l1", "주의"], ["l2", "어려움"]];
@@ -279,6 +374,53 @@ function stratHtml(b, withNote){
   return b.strategies.map(s => '<span class="strat">' + (D.bands[s.zh] ? '<img src="' + D.bands[s.zh] + '" alt="">' : "") + esc(s.ko) +
     (withNote && s.note ? ' <span class="hint">(' + esc(s.note) + ')</span>' : "") + '</span>').join(withNote ? "<br>" : " / ");
 }
+function stratOne(s, gone){
+  return s ? '<span class="strat' + (gone ? " gone" : "") + '">' + (D.bands[s.zh] ? '<img src="' + D.bands[s.zh] + '" alt="">' : "") + esc(s.ko) + '</span>' : "";
+}
+function evTag(r){
+  const e = r.ev;
+  if(e.solo4) return '<span class="ev bad">4인 전용</span>';
+  if(e.bad) return '<span class="ev bad">고난도 비추</span>';
+  if(e.top) return '<span class="ev ok">✓ ' + (e.m.top === "solo" ? "혼자 N20" : e.m.top === "both" ? "최고 난이도" : "4인 종극") + '</span>';
+  return "";
+}
+function faces(list, b){
+  const carry = new Set(b.carry), cores = new Set(b.cores);
+  return '<div class="faces">' + list.map(n => { const o = OPS.get(n), e = EXT.get(n), t = o ? o.t : (e ? 6 : 0), av = avatar(n), out = banned.size && isOut(n);
+    return '<span class="face' + (out ? " out" : "") + (carry.has(n) ? " carry" : "") + '" style="--tc:var(--t' + t + ')" title="' +
+      esc(opKo(n) + (t ? " · " + t + "티어" : "") + (carry.has(n) ? " · 딜러" : "") + (cores.has(n) ? " · 중첩 핵심" : "") + (out ? " · 이번 판 안 나옴" : "")) + '">' +
+      (av ? '<img src="' + av + '" alt="">' : '<span class="ph"></span>') + (cores.has(n) ? '<i class="cd"></i>' : "") + '<span class="nm">' + esc(opKo(n)) + '</span></span>'; }).join("") + '</div>';
+}
+function evText(r){
+  const e = r.ev, p = [];
+  if(e.m.note) p.push(esc(e.m.note) + (e.m.url ? ' <a href="' + esc(e.m.url) + '" target="_blank" rel="noopener">근거</a>' : ""));
+  if(e.nat && META.nations[e.nat]) p.push('<span class="hint">' + esc(bondKo(e.nat)) + ' — ' + esc(META.nations[e.nat].note) + '</span>');
+  return p.join("<br>");
+}
+const fold = (title, body, open, extra) => '<details class="dsec fold"' + (open ? " open" : "") + '><summary><h4>' + esc(title) + '</h4>' +
+  (extra ? '<span class="hint">' + esc(extra) + '</span>' : "") + '</summary>' + body + '</details>';
+function renderStrats(){
+  if(!STRATS.length){ $("stratSec").hidden = true; return; }
+  $("stratSec").classList.toggle("mini", !stratOpen);
+  const ico = z => D.bands[z] ? '<img src="' + D.bands[z] + '" alt="">' : "";
+  const days = stratAt ? Math.floor((Date.now() - stratAt) / 864e5) : 0;
+  $("stratHint").textContent = stratOpen ? "게임의 전략 선택 화면에 있는 것만 누르세요" :
+    stratSet.size ? stratSet.size + "개 · " + (days ? days + "일 전" : "오늘") + " 설정" : "며칠마다 바뀌어요";
+  if(stratOpen){
+    $("stratBody").innerHTML = '<div class="banEdit"><div class="chips">' + STRATS.map(s => '<button type="button" class="schip' + (stratSet.has(s.zh) ? " on" : "") +
+      '" data-strat="' + esc(s.zh) + '" aria-pressed="' + stratSet.has(s.zh) + '">' + ico(s.zh) + '<span>' + esc(s.ko) + '</span>' + (s.first ? '<i>' + s.first + '</i>' : "") + '</button>').join("") + '</div>' +
+      '<div class="status"><span class="hint">숫자 = 이 전략을 먼저 고르는 조합 수</span><span class="sp"></span>' +
+      (stratSet.size ? '<button type="button" class="lnk" data-stratclear="1">모두 지우기</button>' : "") + '<button type="button" class="btn" data-stratclose="1">완료</button></div></div>';
+  } else {
+    $("stratBody").innerHTML = '<div class="sumRow"><span class="lab0">전략</span>' + (stratSet.size ? '<div class="sc">' + STRATS.filter(s => stratSet.has(s.zh)).map(s => '<span class="sn">' + ico(s.zh) + esc(s.ko) + '</span>').join("") + '</div>' :
+      '<span class="hint" style="flex:1">안 고름 · 고르면 이번에 없는 전략의 조합을 뒤로 미뤄요</span>') +
+      '<button type="button" class="btn" data-stratopen="1">' + (stratSet.size ? "고치기" : "고르기") + '</button></div>' +
+      (stratSet.size && days >= 3 ? '<div class="note warn">설정한 지 ' + days + '일 지났어요. 전략이 바뀌었으면 고쳐 주세요.</div>' : "");
+  }
+}
+function renderMode(){
+  $("modeSeg").innerHTML = MODES.map(m => '<button type="button" data-mode="' + m[0] + '" aria-pressed="' + (mode === m[0]) + '"' + (mode === m[0] ? ' class="on"' : "") + '>' + m[1] + '</button>').join("");
+}
 function renderBans(){
   const chip = b => '<button type="button" class="bchip' + (b.kind === "core" ? " core" : "") + (banned.has(b.zh) ? " ban" : "") + '" data-ban="' + esc(b.zh) + '" aria-pressed="' + banned.has(b.zh) + '">' +
     (b.icon ? '<img src="' + b.icon + '" alt="">' : "") + '<span>' + esc(b.ko) + '</span></button>';
@@ -288,9 +430,9 @@ function renderBans(){
   $("banStatus").innerHTML = (banned.size ? '<span>금지 <b>' + banned.size + '</b> · 오퍼레이터 <b>' + nOut + '</b>/' + OPS.size + '명 안 나옴</span><button type="button" class="btn" data-banclose="1">완료</button>' : '<span class="hint">금지된 맹약을 누르거나 판 시작 화면 스크린샷을 불러오세요.</span>') +
     (D.fixedBans || []).map((g, i) => '<button type="button" class="lnk" data-fixed="' + i + '">' + esc(g.label) + ' 고정 금지 ' + g.bonds.length + '개 넣기</button>').join("");
   const open = banOpen || !banned.size;
-  $("banEdit").hidden = !open; $("banSum").hidden = open;
-  if(!open) $("banSum").innerHTML = D.bonds.filter(b => banned.has(b.zh)).map(b => '<span class="bn">' + (b.icon ? '<img src="' + b.icon + '" alt="">' : "") + esc(b.ko) + '</span>').join("") +
-    '<span class="sp"></span><span class="hint">오퍼레이터 ' + nOut + '명 안 나옴</span><button type="button" class="btn" data-banopen="1">고치기</button>';
+  $("banEdit").hidden = !open; $("banSum").hidden = open; $("banSec").classList.toggle("mini", !open);
+  if(!open) $("banSum").innerHTML = '<span class="lab0">금지</span><div class="sc">' + D.bonds.filter(b => banned.has(b.zh)).map(b => '<span class="bn">' + (b.icon ? '<img src="' + b.icon + '" alt="">' : "") + esc(b.ko) + '</span>').join("") + '</div>' +
+    '<span class="hint nw">' + nOut + '명 빠짐</span><button type="button" class="btn" data-banopen="1">고치기</button>';
   const n = $("shotNote");
   if(shotNote){ n.hidden = false; n.className = "note " + shotNote[0]; n.textContent = shotNote[1]; } else n.hidden = true;
 }
@@ -298,22 +440,26 @@ function card(g, best){
   const b = best.b, r = best.r, lv = r.level < 0 ? null : LEVEL[r.level];
   const carry = b.carry.length ? '<span><span class="k">딜러</span> <span class="v">' + esc(b.carry.map(opKo).join(", ")) + '</span></span>' : "";
   const why = lv && r.level > 0 ? '<div class="why ' + lv[0] + '">' + esc(whyText(r)) + '</div>' : "";
+  const sr = r.sr, ns = b.strategies.length;
+  const strat = sr.use ? '<span><span class="k">전략</span> ' + stratOne(sr.use, sr.none) + (sr.alt ? ' <span class="ev warn">대체</span>' : "") +
+    (!stratSet.size && ns > 1 ? ' <span class="hint">외 ' + (ns - 1) + '</span>' : "") + '</span>' : "";
+  const favT = b.src.n > 1 ? "영상 즐겨찾기 " + fav(b).toLocaleString() + " ÷ 조합 " + b.src.n + "개" : "영상 즐겨찾기";
   return '<button type="button" class="card ' + (lv ? lv[0] : "ln") + (selId && GROUP_OF.get(selId) === g ? " sel" : "") + '" data-open="' + esc(b.id) + '">' +
     '<div class="t"><b>' + esc(b.title) + '</b>' + (lv ? '<span class="pill ' + lv[0] + '">' + lv[1] + '</span>' : "") + '</div>' +
-    '<div class="line"><span><span class="k">전략</span> ' + stratHtml(b) + '</span>' + carry + '</div>' +
-    '<div class="line">' + b.bonds.map(x => '<span' + (banned.has(x) ? ' style="color:var(--bad);text-decoration:line-through"' : "") + '>' + esc(bondKo(x)) + '</span>').join("") + '</div>' +
+    (strat || carry ? '<div class="line">' + strat + carry + '</div>' : "") +
     why +
-    '<div class="foot">' + (g.takes.length > 1 ? '<span>같은 계열 ' + g.takes.length + '개</span>' : "") + '<span>★ <span class="num">' + fav(b).toLocaleString() + '</span></span><span>' + esc(b.src.author) + '</span></div>' +
+    '<div class="foot">' + evTag(r) + '<span class="bl">' + b.bonds.map(x => '<span' + (banned.has(x) ? ' class="x"' : "") + '>' + esc(bondKo(x)) + '</span>').join("") + '</span>' +
+      '<span title="' + esc(favT) + '">★ <span class="num">' + share(b).toLocaleString() + '</span></span>' + (g.takes.length > 1 ? '<span>계열 ' + g.takes.length + '</span>' : "") + '</div>' +
   '</button>';
 }
 function renderList(){
   judged.clear();
   const rows = GROUPS.map(g => ({g, best: bestTake(g)}));
-  rows.sort((x, y) => (x.best.r.level - y.best.r.level) || (x.best.r.lastOut.length - y.best.r.lastOut.length) || (x.best.r.out.length - y.best.r.out.length) || (fav(y.best.b) - fav(x.best.b)));
+  rows.sort((x, y) => cmp(x.best, y.best));
   let html = "";
-  if(!banned.size){
-    $("listHint").textContent = "인기순";
-    html = '<div class="note">금지 맹약을 넣으면 이번 판 기준으로 다시 정렬해요.</div>' + rows.slice(0, showAll ? rows.length : 5).map(x => card(x.g, x.best)).join("") +
+  if(!banned.size && !stratSet.size){
+    $("listHint").textContent = mode === "low" ? "인기순" : "최고 난이도 근거·인기순";
+    html = '<div class="note">금지 맹약이나 전략을 넣으면 이번 판 기준으로 다시 정렬해요.</div>' + rows.slice(0, showAll ? rows.length : 5).map(x => card(x.g, x.best)).join("") +
       (rows.length > 5 ? '<button type="button" class="btn more" data-more="1">' + (showAll ? "접기" : "나머지 " + (rows.length - 5) + "개 보기") + '</button>' : "");
   } else {
     const c = [0, 1, 2].map(l => rows.filter(x => x.best.r.level === l));
@@ -346,25 +492,37 @@ function renderDetail(openIt){
   const cond = b.cond && b.cond.text ? '<div class="dsec"><h4>할 수 있는 조건 (작성자)</h4><div class="cond"><div>' + esc(b.cond.text) + '</div>' +
     (banned.size ? (r.cf.length ? '<div class="bad">✕ ' + esc(r.cf.join(", ")) + '</div>' : '<div class="ok">✓ 이번 판은 조건에 맞아요</div>') : "") + '</div></div>' : "";
   const src = b.src.bvid ? '<a href="https://www.bilibili.com/video/' + esc(b.src.bvid) + '" target="_blank" rel="noopener">영상 보기</a>' : "";
+  // 지금 할 일: 전략 / 레벨업 / 초반·완성 얼굴 / 최고 난이도 근거 — 나머지는 접어 둠
+  const sr = r.sr, first = b.stages.find(st => st.ops.length), last = r.last || [...b.stages].reverse().find(st => st.ops.length);
+  const q = [];
+  if(sr.use) q.push(["전략", '<span class="qrow">' + stratOne(sr.use, sr.none) + (sr.none ? '<span class="ev bad">이번에 없음</span>' : sr.alt ? '<span class="ev warn">대체</span>' : stratSet.size ? '<span class="ev ok">있음</span>' : "") + '</span>']);
+  if(b.shop.length) q.push(["레벨업", '<span class="clamp">' + esc(b.shop[0]) + '</span>']);
+  if(first && first !== last) q.push([first.short || "초반", faces(first.ops, b)]);
+  if(last) q.push([b.noFinal ? (last.short || "편성") : "완성", faces(last.ops, b)]);
+  const evh = evText(r); if(evh) q.push(["난이도", evh]);
+  const quick = q.length ? '<div class="quick">' + q.map(x => '<div class="qk">' + esc(x[0]) + '</div><div class="qv">' + x[1] + '</div>').join("") +
+    (first || last ? '<div class="lg legend"><span>파란 테두리 = 딜러</span><span>주황 점 = 중첩 핵심</span><span>흐림 = 이번 판 안 나옴</span></div>' : "") + '</div>' : "";
   el.innerHTML = '<button type="button" class="btn back" data-close="1">← 목록</button>' +
     '<div class="dhead"><h3>' + esc(b.title) + '</h3>' +
       (lv ? '<div><span class="pill ' + lv[0] + '">' + lv[1] + '</span>' + (r.level > 0 ? ' <span class="why ' + lv[0] + '">' + esc(whyText(r)) + '</span>' : "") + '</div>' : "") +
       takes + '</div>' +
+    quick +
     '<div class="dsec"><p class="summary">' + esc(b.summary) + '</p></div>' +
-    '<div class="dsec"><h4>고를 전략</h4><div>' + stratHtml(b, true) + '</div>' + (b.take ? '<div class="hint">' + esc(b.take) + '</div>' : "") + '</div>' +
+    fold("고를 전략", '<div>' + stratHtml(b, true) + '</div>' + (b.take ? '<div class="hint">' + esc(b.take) + '</div>' : ""), false, b.strategies.length > 1 ? b.strategies.length + "개" : "") +
     cond +
-    (b.shop.length ? '<div class="dsec"><h4>레벨업 운영</h4><ol class="shop">' + b.shop.map(x => '<li>' + esc(x) + '</li>').join("") + '</ol></div>' : "") +
-    '<div class="dsec"><h4>단계별 편성</h4><div class="legend"><span>왼쪽 색 = 티어</span><span>핵심 = 중첩 핵심</span><span>줄 그음 = 이번 판 안 나옴</span></div>' + b.stages.map(st => stageHtml(st, b)).join("") + '</div>' +
-    (b.extras.length ? '<div class="dsec"><h4>골라 넣을 카드</h4>' + b.extras.map(st => stageHtml(st, b)).join("") + '</div>' : "") +
-    (b.notes.length || b.pinned ? '<details class="dsec"><summary><h4 style="display:inline">작성자 메모</h4></summary><ul class="notes">' + (b.pinned ? '<li>' + esc(b.pinned) + '</li>' : "") + b.notes.map(x => '<li>' + esc(x) + '</li>').join("") + '</ul></details>' : "") +
-    '<div class="dsec src credit">출처: ' + esc(b.src.author) + (b.src.date ? " · " + esc(b.src.date) : "") + ' · ★ ' + fav(b).toLocaleString() + (src ? " · " + src : "") + '</div>';
+    (b.shop.length ? fold("레벨업 운영", '<ol class="shop">' + b.shop.map(x => '<li>' + esc(x) + '</li>').join("") + '</ol>', false, b.shop.length + "줄") : "") +
+    fold("단계별 편성", '<div class="legend"><span>왼쪽 색 = 티어</span><span>핵심 = 중첩 핵심</span><span>줄 그음 = 이번 판 안 나옴</span></div>' + b.stages.map(st => stageHtml(st, b)).join(""), true) +
+    (b.extras.length ? fold("골라 넣을 카드", b.extras.map(st => stageHtml(st, b)).join(""), false) : "") +
+    (b.notes.length || b.pinned ? fold("작성자 메모", '<ul class="notes">' + (b.pinned ? '<li>' + esc(b.pinned) + '</li>' : "") + b.notes.map(x => '<li>' + esc(x) + '</li>').join("") + '</ul>', false) : "") +
+    '<div class="dsec src credit">출처: ' + esc(b.src.author) + (b.src.date ? " · " + esc(b.src.date) : "") + ' · 영상 즐겨찾기 ★ ' + fav(b).toLocaleString() +
+      (b.src.n > 1 ? " (이 영상에 조합 " + b.src.n + "개)" : "") + (src ? " · " + src : "") + '</div>';
   // 좁은 화면: 사용자가 누를 때만 덮는 창으로 연다 (다시 그릴 때는 열림 상태 유지)
   if(openIt && matchMedia("(max-width:819px)").matches){ el.classList.add("open"); document.body.classList.add("lock"); el.scrollTop = 0; }
 }
 function renderMeta(){
   $("meta").textContent = "조합 " + D.builds.length + "개 · bilibili 통계 " + (D.statsAsOf || "?");
 }
-function render(){ renderBans(); renderList(); renderDetail(); renderMeta(); }
+function render(){ renderBans(); renderStrats(); renderMode(); renderList(); renderDetail(); renderMeta(); }
 let toastT = 0;
 function toast(t){ const el = $("toast"); el.textContent = t; el.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => el.hidden = true, 2400); }
 
@@ -649,6 +807,11 @@ document.addEventListener("click", e => {
   if((el = t.closest("[data-ban]"))){ const z = el.dataset.ban; banned.has(z) ? banned.delete(z) : banned.add(z); saveBan(); shotNote = null; return render(); }
   if(t.closest("[data-banclose]")){ banOpen = false; return renderBans(); }
   if(t.closest("[data-banopen]")){ banOpen = true; return renderBans(); }
+  if((el = t.closest("[data-strat]"))){ const z = el.dataset.strat; stratSet.has(z) ? stratSet.delete(z) : stratSet.add(z); saveStrat(); return render(); }
+  if(t.closest("[data-stratopen]")){ stratOpen = true; return renderStrats(); }
+  if(t.closest("[data-stratclose]")){ stratOpen = false; return renderStrats(); }
+  if(t.closest("[data-stratclear]")){ stratSet.clear(); saveStrat(); return render(); }
+  if((el = t.closest("[data-mode]"))){ mode = el.dataset.mode; store.set("garrison.mode", mode); return render(); }
   if((el = t.closest("[data-fixed]"))){ const g = D.fixedBans[+el.dataset.fixed]; g.bonds.forEach(z => BONDS.has(z) && banned.add(z)); saveBan(); return render(); }
   if((el = t.closest("[data-open]"))){ selId = el.dataset.open; store.set("garrison.sel", selId); renderList(); return renderDetail(true); }
   if(t.closest("[data-close]")){ $("detail").classList.remove("open"); document.body.classList.remove("lock"); return; }
@@ -662,7 +825,7 @@ document.addEventListener("dragover", e => { if([...(e.dataTransfer || {}).types
 document.addEventListener("dragleave", e => { if(!e.relatedTarget) $("banSec").classList.remove("drop"); });
 document.addEventListener("drop", e => { const f = [...(e.dataTransfer || {}).files || []].find(x => x.type.startsWith("image/")); if(f){ e.preventDefault(); $("banSec").classList.remove("drop"); shotPick(f); } });
 document.addEventListener("keydown", e => { if(e.key === "Escape" && $("detail").classList.contains("open")){ $("detail").classList.remove("open"); document.body.classList.remove("lock"); } });
-window.__garrison = {shotDetect, shotRectify, shotLoadRefs, shotPick, judge, banned: () => banned};
+window.__garrison = {shotDetect, shotRectify, shotLoadRefs, shotPick, judge, banned: () => banned, strats: () => stratSet, mode: () => mode};
 render();
 })();
 </script>

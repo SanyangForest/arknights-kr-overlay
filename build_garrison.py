@@ -3,6 +3,7 @@
   자료  data/aksweep/        github.com/dazauzai/ak-sweep (MIT) — bilibili 작성자 조합 76개, 오퍼레이터·맹약 명단,
                              중첩 분석(SWEEP_INDEX), 맹약·전략 아이콘, 오퍼레이터 얼굴. 다시 받을 때는 사용자 허락 먼저.
         extra/garrison_ko.json  조합 한국어 번역 + 작성자가 밝힌 '할 수 있는 조건'(cond)
+        extra/garrison_meta.json 최고 난이도 근거(웹 조사): 나라별 판정, 조합별 혼자 N20/4인 종극 근거·비추
         out/dict_zh_ko.json     이름 번역 (없으면 한국 서버 캐릭터 표의 공식 이름)
         data/gamedata           맹약 이름 확인용 (V3_1 bondInfoDict)
   화면  garrison/template.html 에 데이터를 넣어 out/garrison.html 로 쓴다.
@@ -74,6 +75,8 @@ def main():
     ko = json.loads((ROOT / "out" / "dict_zh_ko.json").read_text(encoding="utf-8"))
     tr_path = ROOT / "extra" / "garrison_ko.json"
     tr = json.loads(tr_path.read_text(encoding="utf-8")) if tr_path.exists() else {"builds": {}}
+    meta_path = ROOT / "extra" / "garrison_meta.json"
+    meta_tr = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {}
     game = ROOT / "data" / "gamedata"
     act = json.loads((game / "cn/gamedata/excel/activity_table.json").read_text(encoding="utf-8"))
     chars = json.loads((game / "cn/gamedata/excel/character_table.json").read_text(encoding="utf-8"))
@@ -177,6 +180,11 @@ def main():
 
     band_icon = {}
     builds, untranslated = [], []
+    # 한 영상에 조합 여러 개(한 장 정리 영상 등)면 즐겨찾기를 조합 수로 나눠 순위에 씀
+    per_video = {}
+    for b in builds_js["builds"]:
+        v = (b.get("source") or {}).get("bvid") or b.get("bvid") or b["id"]
+        per_video[v] = per_video.get(v, 0) + 1
     for b in builds_js["builds"]:
         t = tr["builds"].get(b["id"])
         if not t:
@@ -218,6 +226,7 @@ def main():
             names.update(st.get("ops") or [])
             names.update(st.get("bench") or [])
         src_info = b.get("source") or {}
+        vid = src_info.get("bvid") or b.get("bvid") or b["id"]
         builds.append({
             "id": b["id"], "title": t.get("title") or b["name"], "summary": t.get("summary") or b["summary"],
             "take": t.get("takeLabel") or b.get("takeLabel") or "", "pinned": t.get("pinned") or b.get("pinned") or "",
@@ -227,7 +236,8 @@ def main():
             "cores": stack_cores(b, names), "noFinal": bool(b.get("noFinal")), "cond": t.get("cond"),
             "src": {"author": src_info.get("author", ""), "bvid": src_info.get("bvid") or b.get("bvid", ""),
                     "title": src_info.get("title", ""), "date": (src_info.get("published") or "")[:10],
-                    "fav": src_info.get("fav") or 0, "play": src_info.get("play") or 0},
+                    "fav": src_info.get("fav") or 0, "play": src_info.get("play") or 0,
+                    "n": per_video[vid], "share": round((src_info.get("fav") or 0) / per_video[vid])},
         })
     left = [x["id"] for x in builds if HAN.search(json.dumps({k: x[k] for k in ("title", "summary", "shop", "notes")},
                                                                ensure_ascii=False))]
@@ -235,13 +245,29 @@ def main():
     in_group = {t for g in groups for t in g["takes"]}
     groups += [{"id": x["id"], "takes": [x["id"]]} for x in builds if x["id"] not in in_group]
 
+    # 전략 고르기 목록: 조합에 나오는 전략만, 많이 쓰이는 순
+    strat_n, strat_first = {}, {}
+    for x in builds:
+        for i, s in enumerate(x["strategies"]):
+            strat_n[s["zh"]] = strat_n.get(s["zh"], 0) + 1
+            if i == 0:
+                strat_first[s["zh"]] = strat_first.get(s["zh"], 0) + 1
+    strat_ko = {s["zh"]: s["ko"] for x in builds for s in x["strategies"]}
+    strats = [{"zh": z, "ko": strat_ko[z], "n": n, "first": strat_first.get(z, 0)}
+              for z, n in sorted(strat_n.items(), key=lambda kv: (-strat_first.get(kv[0], 0), -kv[1]))]
+    ids = {x["id"] for x in builds}
+    for bid in (meta_tr.get("builds") or {}):
+        if bid not in ids:
+            print("  garrison_meta.json에 없는 조합 id:", bid)
+
     stats = sorted({(b.get("source") or {}).get("statsAsOf", "") for b in builds_js["builds"]} - {""})
     out = {
         "game": f"{act_id} {version}",
         "statsAsOf": stats[-1] if stats else "",
         "aksweep": (SW / "VERSION").read_text(encoding="utf-8").strip() if (SW / "VERSION").exists() else "",
         "bonds": bonds, "ops": ops, "ext": exts, "avatars": avatars, "bands": band_icon,
-        "builds": builds, "groups": groups,
+        "builds": builds, "groups": groups, "strats": strats,
+        "meta": {"asOf": meta_tr.get("asOf", ""), "nations": meta_tr.get("nations") or {}, "builds": meta_tr.get("builds") or {}},
         "fixedBans": [{"label": "낮은 난이도(표준·극속·규정 1~4)", "bonds": g["bonds"]}
                       for g in (ext.get("rules") or {}).get("fixedBans") or []],
     }
