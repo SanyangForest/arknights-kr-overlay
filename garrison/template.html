@@ -38,7 +38,8 @@ body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset
 .goal .gl1{display:flex;align-items:center;gap:6px;min-width:0}
 .goal .gt{border:0;background:none;padding:0;font:inherit;font-weight:700;font-size:13px;color:var(--accent);cursor:pointer;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .goal .sp{flex:1}
-.goal .gn{font-family:var(--mono);font-size:11.5px;color:var(--muted);white-space:nowrap}
+.goal .gn{font-family:var(--mono);font-size:11.5px;color:var(--muted);white-space:nowrap;min-width:0;overflow:hidden;text-overflow:ellipsis;flex:0 4 auto}
+.goal .gt{flex:0 1 auto;min-width:90px}
 .goal .gx{border:0;background:none;color:var(--muted);cursor:pointer;font-size:13px;padding:0 2px}
 .gfaces{align-items:center;gap:3px}
 .gk{font-size:10.5px;font-weight:700;color:var(--muted);padding:0 2px 0 4px}
@@ -269,10 +270,86 @@ ul.notes{margin:0;padding-left:18px;font-size:13px;color:var(--muted);display:gr
   .card{padding:7px 10px;gap:3px} .card .t b{font-size:14px}
 }
 @media (prefers-reduced-motion:no-preference){ .card,.bchip,.take{transition:border-color .12s,background-color .12s} }
+/* ?dock : OBS '사용자 지정 브라우저 도크'에 넣을 때 OBS 어두운 테마처럼 */
+:root.dock{
+  --bg:#1c1c1f; --panel:#26262a; --sunk:#202023; --line:#3a3a40; --fg:#e8e8ea; --muted:#9a9aa3;
+  --accent:#4f8cff; --accent-ink:#ffffff; --accent-soft:#22314f;
+  --ok:#4cc27a; --ok-soft:#173022; --warn:#e3a94a; --warn-soft:#3a2c12; --bad:#ff6b5e; --bad-soft:#3d1c19;
+  --t1:#8a96a0; --t2:#5fb36b; --t3:#5b9de0; --t4:#a97fe0; --t5:#e0b43c; --t6:#ec7b45; color-scheme:dark }
+html.dock body{font-size:13px}
+html.dock .top{padding-block:5px}
+html.dock .top h1{font-size:13px}
+html.dock .top .meta{display:none}
+html.dock .sec{padding:8px 10px}
+html.dock footer{display:none}
+.relay{font-size:11.5px;color:var(--ok);white-space:nowrap}
+.relay[hidden]{display:none}
+/* ?obs : OBS '브라우저' 소스용 오버레이 — 배경 투명, 방송에서 읽히는 크기·대비 */
+#obs{display:none}
+html.obs,html.obs body{background:transparent!important;overflow:hidden}
+html.obs body>header,html.obs main,html.obs footer,html.obs .toast,html.obs body::before{display:none!important}
+html.obs #obs{display:block}
+.ov{--ovbg:rgba(9,13,17,.84);--ovbg2:rgba(255,255,255,.05);--ovline:rgba(102,240,200,.30);--ovacc:#5ff2c4;--ovfg:#f1f7f5;--ovmut:#a3b7b1;
+  --ovbad:#ff7262;--ovwarn:#ffcb5c;--ovok:#5fe08f;
+  width:var(--w,460px);transform:scale(var(--s,1));transform-origin:top left;color:var(--ovfg);
+  font:600 17px/1.35 var(--font);text-shadow:0 1px 2px rgba(0,0,0,.65);display:grid;gap:8px;padding:6px}
+.ov .blk{position:relative;background:var(--ovbg);border:1px solid var(--ovline);border-left:4px solid var(--ovacc);border-radius:10px;padding:10px 14px;
+  display:grid;gap:6px;box-shadow:0 6px 22px rgba(0,0,0,.35)}
+.ov .blk::after{content:"";position:absolute;right:10px;top:10px;width:18px;height:2px;background:var(--ovacc);opacity:.6}
+.ov .lbl{display:flex;gap:8px;align-items:baseline;font:600 11px/1 var(--mono);letter-spacing:.2em;color:var(--ovacc);text-transform:uppercase}
+.ov .lbl .ko{font:700 12.5px/1 var(--font);letter-spacing:0;color:var(--ovmut);text-transform:none}
+.ov .lbl .sp{flex:1}
+.ov .lbl .pl{letter-spacing:0;font-family:var(--font);text-transform:none}
+.ov .hd{grid-template-columns:1fr auto auto;align-items:center;gap:12px}
+.ov .brand{font:700 15px/1.2 var(--font);letter-spacing:.02em}
+.ov .brand b{display:block;font:600 10.5px/1.2 var(--mono);letter-spacing:.32em;color:var(--ovacc)}
+.ov .rd{display:flex;align-items:baseline;gap:6px;font-family:var(--mono)}
+.ov .rd span{font-size:10.5px;letter-spacing:.2em;color:var(--ovmut)}
+.ov .rd b{font-size:34px;line-height:1;color:var(--ovfg)}
+.ov .md{font-size:13px;border:1px solid var(--ovline);border-radius:999px;padding:3px 10px;color:var(--ovacc);white-space:nowrap}
+.ov .tt{font:700 25px/1.25 var(--font);text-wrap:balance}
+.ov .sub{display:flex;gap:10px;flex-wrap:wrap;align-items:center;font-size:15px;color:var(--ovmut)}
+.ov .sub img{width:24px;height:24px;border-radius:5px;vertical-align:middle;margin-right:4px}
+.ov .sub b{color:var(--ovfg);font-weight:600}
+.ov .pl{font-size:13px;font-weight:700;border-radius:999px;padding:2px 10px;white-space:nowrap}
+.ov .pl.l0{background:rgba(95,224,143,.18);color:var(--ovok)} .ov .pl.l1{background:rgba(255,203,92,.18);color:var(--ovwarn)} .ov .pl.l2{background:rgba(255,114,98,.2);color:var(--ovbad)}
+.ov .stg{font-size:14px;color:var(--ovmut)} .ov .stg b{color:var(--ovacc);font-weight:700;margin-right:6px}
+.ov .fs{display:flex;flex-wrap:wrap;gap:6px}
+.ov .of{position:relative;display:grid;justify-items:center;gap:2px;width:64px}
+.ov .of img,.ov .of .ph{width:56px;height:56px;border-radius:8px;border-bottom:4px solid var(--tc,#666);background:var(--ovbg2);display:block}
+.ov .of .on{font-size:11.5px;line-height:1.2;max-width:64px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ovfg)}
+.ov .fs.sm .of{width:46px} .ov .fs.sm .of img,.ov .fs.sm .of .ph{width:40px;height:40px;border-bottom-width:3px} .ov .fs.sm .of .on{font-size:10px;max-width:46px}
+.ov .of.carry img{outline:3px solid var(--ovacc);outline-offset:1px}
+.ov .of.out img{opacity:.25;filter:grayscale(1)} .ov .of.out .on{color:var(--ovbad);text-decoration:line-through}
+.ov .of.have::after{content:"✓";position:absolute;right:0;top:-4px;width:20px;height:20px;border-radius:50%;background:var(--ovok);color:#06210f;font:800 13px/20px var(--font);text-align:center;text-shadow:none}
+.ov .fs.sm .of.have::after{width:15px;height:15px;font-size:10px;line-height:15px}
+.ov .nx{font-size:13.5px;color:var(--ovmut)}
+.ov .chips{display:flex;flex-wrap:wrap;gap:6px}
+.ov .bc{display:inline-flex;align-items:center;gap:5px;border-radius:999px;padding:3px 10px 3px 3px;background:rgba(255,114,98,.16);color:#ffd9d4;font-size:14px}
+.ov .bc img{width:24px;height:24px;border-radius:50%;background:#555;filter:grayscale(1);padding:2px;opacity:.8}
+.ov .bc.core{background:rgba(255,114,98,.28);color:#fff}
+.ov .bs{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:3px 10px;background:var(--ovbg2);font-size:14px;color:var(--ovmut)}
+.ov .bs.on{background:rgba(95,224,143,.16);color:var(--ovok)}
+.ov .bs .pips .p{width:7px;height:12px;background:rgba(255,255,255,.18)} .ov .bs .pips .p.on{background:currentColor}
+.ov .rec{display:grid;gap:3px;padding:6px 0;border-top:1px dashed rgba(255,255,255,.12)} .ov .rec:first-of-type{border-top:0}
+.ov .rec .rt{display:flex;gap:8px;align-items:center;font-size:17px}
+.ov .rec .rt b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ov .muted{color:var(--ovmut);font-size:14px}
+.ov .flash{animation:ovflash .9s ease-out}
+@keyframes ovflash{0%{box-shadow:0 0 0 3px var(--ovacc),0 6px 22px rgba(0,0,0,.35)}100%{box-shadow:0 6px 22px rgba(0,0,0,.35)}}
+@media (prefers-reduced-motion:reduce){ .ov .flash{animation:none} }
+/* 가로 띠 (?obs&layout=h): 화면 아래에 두는 한 줄 */
+.ov.h{width:auto;display:flex;align-items:stretch;gap:8px}
+.ov.h .blk{align-content:start}
+.ov.h .hd{grid-template-columns:auto;gap:4px;min-width:120px}
+.ov.h .tgt{min-width:420px;max-width:760px}
+.ov.h .ban,.ov.h .bnd{max-width:360px}
+.ov.h .tt{font-size:21px}
 </style>
 
 <header class="top">
   <h1>위수 협의 도우미</h1>
+  <span class="relay" id="relay" hidden title="OBS 오버레이(?obs)에 지금 상태가 전달되고 있어요">● OBS 연결</span>
   <span class="meta" id="meta"></span>
   <div class="rnd" id="rnd" role="group" aria-label="지금 라운드"><button type="button" class="rb" data-rnd="-1" aria-label="이전 라운드">−</button><span class="rndv" title="지금 라운드">R –</span><button type="button" class="rb" data-rnd="1" aria-label="다음 라운드">+</button></div>
   <button class="btn primary" id="shotBtn" type="button">스크린샷</button>
@@ -316,6 +393,7 @@ ul.notes{margin:0;padding-left:18px;font-size:13px;color:var(--muted);display:gr
   <section class="sec" id="detail" aria-live="polite"></section>
 </main>
 <div class="toast" id="toast" hidden></div>
+<div id="obs" aria-live="polite"></div>
 
 <script>
 window.GARRISON = /*__GARRISON_DATA__*/null;
@@ -327,10 +405,19 @@ const D = window.GARRISON;
 if(!D){ document.getElementById("cards").textContent = "데이터가 없습니다. build_garrison.py 로 만든 out/garrison.html 을 여세요."; return; }
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+// 화면 모드: ?obs = OBS 브라우저 소스 오버레이, ?dock = OBS 도크용 어두운 조작 화면
+const QP = new URLSearchParams((location.search || "").slice(1) + "&" + (location.hash || "").slice(1));
+const OBS = QP.has("obs"), DOCK = QP.has("dock");
+if(OBS) document.documentElement.classList.add("obs");
+if(DOCK) document.documentElement.classList.add("dock");
 const store = {
   get(k, d){ try{ const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); }catch(e){ return d; } },
-  set(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} }
+  set(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} schedulePush(); }
 };
+// garrison_server.py 로 열었으면 바뀔 때마다 /state 로 보내 OBS 오버레이가 따라오게 함 (다른 기기·OBS 도크에서도)
+let relay = false, pushT = 0;
+function schedulePush(){ if(!relay || OBS) return; clearTimeout(pushT); pushT = setTimeout(pushNow, 120); }
+function pushNow(){ try{ fetch("state", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(snapshot())}).catch(() => {}); }catch(e){} }
 const BONDS = new Map(D.bonds.map(b => [b.zh, b]));
 const OPS = new Map(Object.entries(D.ops));
 const EXT = new Map(Object.entries(D.ext));
@@ -1137,10 +1224,89 @@ document.addEventListener("dragover", e => { if([...(e.dataTransfer || {}).types
 document.addEventListener("dragleave", e => { if(!e.relatedTarget) $("banSec").classList.remove("drop"); });
 document.addEventListener("drop", e => { const f = [...(e.dataTransfer || {}).files || []].find(x => x.type.startsWith("image/")); if(f){ e.preventDefault(); $("banSec").classList.remove("drop"); shotPick(f); } });
 document.addEventListener("keydown", e => { if(e.key === "Escape" && $("detail").classList.contains("open")){ $("detail").classList.remove("open"); document.body.classList.remove("lock"); } });
+/* ---------- 상태 주고받기 (조작 화면 ↔ OBS 오버레이) ---------- */
+function snapshot(){ return {v: 1, t: Date.now(), ban: [...banned], strat: {list: [...stratSet], at: stratAt}, mode, round, mine: [...mine], goal: goalId, fav: [...favs]}; }
+function stateFromStorage(){ return {ban: store.get("garrison.ban", []), strat: store.get("garrison.strat", {}), mode: store.get("garrison.mode", "solo"), round: store.get("garrison.round", 0),
+  mine: store.get("garrison.mine", []), goal: store.get("garrison.goal", null), fav: store.get("garrison.fav", [])}; }
+function applyState(st){
+  if(!st) return;
+  banned = new Set((st.ban || []).filter(x => BONDS.has(x)));
+  const sg = st.strat || {}; stratSet = new Set((sg.list || []).filter(z => STRAT_KO.has(z))); stratAt = sg.at || 0;
+  if(MODES.some(m => m[0] === st.mode)) mode = st.mode;
+  round = Math.max(0, Math.min(15, +st.round || 0));
+  mine = new Set((st.mine || []).filter(n => OPS.has(n) || EXT.has(n)));
+  goalId = st.goal && BUILDS.has(st.goal) ? st.goal : null;
+  favs = new Set((st.fav || []).filter(id => BUILDS.has(id)));
+  judged.clear();
+}
+async function probeRelay(){
+  if(!/^https?:$/.test(location.protocol)) return null;
+  try{ const r = await fetch("state", {cache: "no-store"}); if(!r.ok) return null; const j = await r.json(); return j && j.relay === true ? j : null; }catch(e){ return null; }
+}
+
+/* ---------- OBS 오버레이 ---------- */
+function ovFace(n, b){
+  const av = avatar(n), o = OPS.get(n) || EXT.get(n), t = o && o.t ? o.t : 6, out = banned.size && isOut(n);
+  return '<span class="of' + (out ? " out" : "") + (mine.has(n) ? " have" : "") + (b && b.carry.includes(n) ? " carry" : "") + '" style="--tc:var(--t' + t + ')">' +
+    (av ? '<img src="' + av + '" alt="">' : '<span class="ph"></span>') + '<span class="on">' + esc(opKo(n)) + '</span></span>';
+}
+let ovSig = "", ovPrev = {};
+function renderObs(){
+  const root = $("obs"), H = QP.get("layout") === "h";
+  const w = parseInt(QP.get("w"), 10), sc = parseFloat(QP.get("s"));
+  const b = goalId && BUILDS.get(goalId);
+  const head = '<div class="blk hd" data-k="hd"><div class="brand">위수 협의<b>GARRISON</b></div>' +
+    '<div class="rd"><span>ROUND</span><b>' + (round || "–") + '</b></div><div class="md">' + esc((MODES.find(m => m[0] === mode) || MODES[0])[1]) + '</div></div>';
+  let main = "";
+  if(b){
+    const r = judge(b), lv = r.level >= 0 ? LEVEL[r.level] : null, sr = r.sr;
+    const cur = nowStage(b) || b.stages.find(st => st.ops.length), last = r.last || [...b.stages].reverse().find(st => st.ops.length), nxt = nextStage(b, cur);
+    const curOps = cur ? cur.ops : [], rest = last && last !== cur ? last.ops.filter(n => !curOps.includes(n)) : [];
+    main = '<div class="blk tgt" data-k="tgt:' + esc(b.id) + ':' + round + '"><div class="lbl">Target<span class="ko">목표 조합</span><span class="sp"></span>' + (lv ? '<span class="pl ' + lv[0] + '">' + lv[1] + '</span>' : "") + '</div>' +
+      '<div class="tt">' + esc(b.title) + '</div>' +
+      '<div class="sub">' + (sr.use ? '<span>' + (D.bands[sr.use.zh] ? '<img src="' + D.bands[sr.use.zh] + '" alt="">' : "") + '<b>' + esc(sr.use.ko) + '</b></span>' : "") +
+        (b.carry.length ? '<span>딜러 <b>' + esc(b.carry.map(opKo).join(", ")) + '</b></span>' : "") + '</div>' +
+      (cur ? '<div class="stg"><b>' + (round ? "지금" : "초반") + '</b>' + esc(cur.label) + '</div><div class="fs">' + curOps.map(n => ovFace(n, b)).join("") + '</div>' : "") +
+      (rest.length ? '<div class="stg"><b>완성</b></div><div class="fs sm">' + rest.map(n => ovFace(n, b)).join("") + '</div>' : "") +
+      (nxt ? '<div class="nx">다음 ' + rTxt(nxt.r) + ' · ' + esc(nxt.label) + '</div>' : "") + '</div>';
+  } else {
+    const rows = GROUPS.map(g => ({g, best: bestTake(g)})).sort((x, y) => cmp(x.best, y.best)).filter(x => x.best.r.level < 2).slice(0, 3);
+    main = '<div class="blk tgt" data-k="rec"><div class="lbl">Picks<span class="ko">' + (banned.size ? "이번 판 추천" : "추천 조합") + '</span></div>' +
+      (rows.length ? rows.map(x => { const bb = x.best.b, rr = x.best.r, lv = rr.level >= 0 ? LEVEL[rr.level] : null, fl = rr.last || [...bb.stages].reverse().find(st => st.ops.length);
+        return '<div class="rec"><div class="rt"><b>' + esc(bb.title) + '</b>' + (lv ? '<span class="pl ' + lv[0] + '">' + lv[1] + '</span>' : "") + '</div>' +
+          (fl ? '<div class="fs sm">' + fl.ops.slice(0, 8).map(n => ovFace(n, bb)).join("") + '</div>' : "") + '</div>'; }).join("") : '<div class="muted">할 만한 조합이 없어요</div>') + '</div>';
+  }
+  const banList = D.bonds.filter(x => banned.has(x.zh));
+  const bans = banList.length ? '<div class="blk ban" data-k="ban:' + banList.length + '"><div class="lbl">Banned<span class="ko">금지 맹약 ' + banList.length + '</span></div><div class="chips">' +
+    banList.map(x => '<span class="bc' + (x.kind === "core" ? " core" : "") + '">' + (x.icon ? '<img src="' + x.icon + '" alt="">' : "") + esc(x.ko) + '</span>').join("") + '</div></div>' : "";
+  const bs = bondStatus();
+  const bonds = bs.length ? '<div class="blk bnd" data-k="bnd"><div class="lbl">Bonds<span class="ko">켜진 맹약</span></div><div class="chips">' +
+    bs.slice(0, 8).map(x => '<span class="bs' + (x.c >= x.need ? " on" : "") + '">' + esc(bondKo(x.z)) + ' ' + pips(x.c, x.need, x.core) + '</span>').join("") + '</div></div>' : "";
+  const html = '<div class="ov' + (H ? " h" : "") + '" style="' + (w > 200 ? "--w:" + w + "px;" : "") + (sc > 0.3 && sc < 4 ? "--s:" + sc + ";" : "") + '">' + head + main + bans + bonds + '</div>';
+  if(html === ovSig) return;
+  ovSig = html; root.innerHTML = html;
+  // 바뀐 칸만 잠깐 빛나게 (목표·라운드·금지 변화가 방송에서 눈에 띄게)
+  const now = {}; root.querySelectorAll("[data-k]").forEach(el => { const k = el.className.split(" ")[1]; now[k] = el.dataset.k; if(ovPrev[k] && ovPrev[k] !== el.dataset.k) el.classList.add("flash"); });
+  ovPrev = now;
+}
+async function obsLoop(){
+  let st = null;
+  const j = await probeRelay();
+  if(j && j.state) st = j.state;
+  if(!st) st = stateFromStorage();   // 서버가 없으면 같은 브라우저의 저장값 (OBS 안 도크와 소스가 저장소를 같이 쓸 때)
+  applyState(st); renderObs();
+}
+
 window.__garrison = {shotDetect, shotRectify, shotLoadRefs, shotPick, judge, banned: () => banned, strats: () => stratSet, mode: () => mode, round: () => round, mine: () => mine, favs: () => favs, goal: () => goalId};
-render();
+if(OBS){
+  obsLoop(); setInterval(obsLoop, 1000); addEventListener("storage", obsLoop);
+} else {
+  render();
+  probeRelay().then(j => { if(!j) return; relay = true; $("relay").hidden = false; pushNow(); });
+}
 })();
 </script>
 <footer class="wrap credit" style="padding-top:0">
+  <div>OBS: <code>garrison_server.py</code>로 열고 브라우저 소스에 <code>garrison.html?obs</code>(가로 띠는 <code>?obs&amp;layout=h</code>), 도크에는 <code>garrison.html?dock</code>.</div>
   <div>조합: bilibili 공략 작성자들(영상마다 출처 표시) · 정리·판정·스크린샷 인식: <a href="https://github.com/dazauzai/ak-sweep" target="_blank" rel="noopener">ak-sweep</a>(MIT) · 라운드 수입표: <a href="https://github.com/LBEILC/StrongholdAssistant" target="_blank" rel="noopener">StrongholdAssistant</a>(Apache-2.0) · 게임 자료·그림: Hypergryph · 한국어 번역: 한국어 오버레이 프로젝트. 비공식 도구.</div>
 </footer>
