@@ -34,8 +34,14 @@ class ReaderService : AccessibilityService() {
     companion object {
         private const val TAG = "AkkrOverlay"
         private const val INTERVAL_MS = 400L       // 게임 창 캡처 간격
-        private const val FORCE_REFRESH_MS = 3000L // 바뀐 게 없어 보여도 이 시간마다 다시 읽음
+        // 화면이 이만큼 그대로였으면 캡처 간격을 늘린다 (캡처마다 그래픽 메모리에서 화면 한 장(약 10MB)을 복사함)
+        private const val IDLE_AFTER_MS = 2000L
+        private const val IDLE_INTERVAL_MS = 700L
+        private const val FORCE_REFRESH_MS = 6000L // 바뀐 게 없어 보여도 이 시간마다 다시 읽음 (예전 3초)
         private const val MAX_WAIT_MS = 1500L      // 화면이 계속 움직여도 이만큼 기다렸으면 읽음
+        // 화면이 쉬지 않고 움직이면(전투) 이 간격보다 자주 읽지 않는다. 예전에는 전투 내내 1.5초마다 화면 전체를 읽어
+        // 게임이 가장 바쁠 때 OCR이 쉬지 않고 돌았음 (통신 장애·버벅임 의심, 11-26)
+        private const val BUSY_OCR_MS = 5000L
         private const val MOTION_ALPHA = 0.1f      // 칸별 '자주 움직임' 평균의 갱신 비율
         private const val MOTION_IGNORE = 0.35f    // 이보다 자주 움직이는 칸은 화면 변화로 치지 않음
         private const val SHIFT_RANGE = 24         // 상자 아래 글자가 이만큼(픽셀) 안에서 움직였으면 따라 옮김
@@ -66,7 +72,12 @@ class ReaderService : AccessibilityService() {
     private var motion = FloatArray(Frames.GW * Frames.GH)
     private var dirtySince = 0L // 화면이 바뀌기 시작한 때 (0 = 바뀐 것 없음)
     private var lastOcr = 0L
+    private var lastChange = 0L // 화면이나 상자 아래 원문이 마지막으로 바뀐 때 (캡처 간격 정하기)
     private val frame = Rect() // 캡처한 게임 창의 화면 위 자리
+    // 게임 창 번호: 창 목록이 바뀔 때만 다시 찾는다 (gameWindow)
+    @Volatile private var windowsDirty = true
+    private var gameWinId = -1
+    private var lastResolve = 0L
     @Volatile private var running = false
 
     override fun onServiceConnected() {
@@ -89,7 +100,9 @@ class ReaderService : AccessibilityService() {
         }
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event?.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) windowsDirty = true
+    }
 
     override fun onInterrupt() {}
 
@@ -159,7 +172,7 @@ class ReaderService : AccessibilityService() {
                 } catch (e: Exception) {
                     Log.w(TAG, "step", e)
                 }
-                next()
+                next(if (SystemClock.uptimeMillis() - lastChange > IDLE_AFTER_MS) IDLE_INTERVAL_MS else INTERVAL_MS)
             }
 
             override fun onFailure(errorCode: Int) {
@@ -169,9 +182,23 @@ class ReaderService : AccessibilityService() {
         })
     }
 
-    /** 화면에 떠 있는 게임 창 (다른 앱으로 가면 목록에서 빠짐). */
-    private fun gameWindow(): AccessibilityWindowInfo? = windows.firstOrNull { w ->
-        w.type == AccessibilityWindowInfo.TYPE_APPLICATION && (w.root?.packageName?.toString() ?: "") in GAME_PACKAGES
+    /**
+     * 화면에 떠 있는 게임 창 (다른 앱으로 가면 목록에서 빠짐).
+     * 어느 앱 창인지 알려면 창 내용(root)을 물어야 하는데, 그 물음은 그 앱(게임) 안에서 처리된다.
+     * 예전에는 0.4초마다 물었다: 창 목록이 바뀔 때만 다시 묻고, 그 사이에는 창 번호로 찾는다.
+     */
+    private fun gameWindow(): AccessibilityWindowInfo? {
+        val list = windows
+        if (!windowsDirty) list.firstOrNull { it.id == gameWinId }?.let { return it }
+        val now = SystemClock.uptimeMillis()
+        if (!windowsDirty && now - lastResolve < 2000) return null  // 게임이 앞에 없음: 2초에 한 번만 다시 찾음
+        windowsDirty = false
+        lastResolve = now
+        val w = list.firstOrNull { w ->
+            w.type == AccessibilityWindowInfo.TYPE_APPLICATION && (w.root?.packageName?.toString() ?: "") in GAME_PACKAGES
+        }
+        gameWinId = w?.id ?: -1
+        return w
     }
 
     private fun toBitmap(result: ScreenshotResult): Bitmap {
@@ -204,6 +231,7 @@ class ReaderService : AccessibilityService() {
             shown = emptyList()
             lastThumb = null
             motion = FloatArray(Frames.GW * Frames.GH)
+            lastChange = now
             publish()
         }
 
@@ -240,6 +268,7 @@ class ReaderService : AccessibilityService() {
         }
         if (changedBoxes) {
             shown = keep
+            lastChange = now
             publish()
         }
 
@@ -255,8 +284,10 @@ class ReaderService : AccessibilityService() {
             publish()
         }
         val moving = prev == null || changed(prev, thumb)
+        if (moving) lastChange = now
         if (moving && dirtySince == 0L) dirtySince = now
-        val settled = dirtySince != 0L && (!moving || now - dirtySince >= MAX_WAIT_MS)
+        val settled = dirtySince != 0L &&
+            (!moving || (now - dirtySince >= MAX_WAIT_MS && now - lastOcr >= BUSY_OCR_MS))
         if (!settled && now - lastOcr < FORCE_REFRESH_MS) return
 
         // 3. 읽고, 이미 띄운 상자와 맞춰 본다
