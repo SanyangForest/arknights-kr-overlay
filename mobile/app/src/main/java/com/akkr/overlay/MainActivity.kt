@@ -91,6 +91,18 @@ class MainActivity : Activity() {
             })
             toggle = Button(this).apply { setOnClickListener { setOn(!isOn()); refresh() } }
             root.addView(toggle)
+            // 화면 읽기 간격: 누를 때마다 다음 값 (0.4 → 0.7 → 1 → 1.5 → 2초 → 0.4)
+            root.addView(Button(this).apply {
+                fun label() { text = "화면 읽기 간격: ${"%.1f".format(intervalMs() / 1000.0)}초 (누르면 바꿈)" }
+                label()
+                setOnClickListener {
+                    val c = ReaderService.INTERVAL_CHOICES
+                    val next = c[(c.indexOf(intervalMs()) + 1) % c.size]
+                    getSharedPreferences(ReaderService.PREFS, MODE_PRIVATE).edit().putInt(ReaderService.KEY_INTERVAL, next).apply()
+                    label()
+                }
+            })
+            root.addView(help("화면 읽기 간격이 길수록 게임 부담이 줄고(버벅임↓), 번역은 조금 늦게 바뀝니다."))
             root.addView(help(
                 "접근성에서 '${getString(R.string.app_name)}'을 켜 두면, 명일방주를 켤 때마다 번역 상자가 뜹니다.\n" +
                     "켜기 버튼이 회색으로 막혀 있으면: 위의 '제한된 설정 허용' → 오른쪽 위 ⋮ → '제한된 설정 허용' 후 다시 켜세요.\n" +
@@ -237,6 +249,8 @@ class MainActivity : Activity() {
     }
 
     private fun isOn() = getSharedPreferences(ReaderService.PREFS, MODE_PRIVATE).getBoolean(ReaderService.KEY_ON, true)
+
+    private fun intervalMs() = getSharedPreferences(ReaderService.PREFS, MODE_PRIVATE).getInt(ReaderService.KEY_INTERVAL, 400)
 
     private fun setOn(on: Boolean) {
         getSharedPreferences(ReaderService.PREFS, MODE_PRIVATE).edit().putBoolean(ReaderService.KEY_ON, on).apply()

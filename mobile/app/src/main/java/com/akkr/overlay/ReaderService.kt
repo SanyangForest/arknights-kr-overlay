@@ -47,6 +47,9 @@ class ReaderService : AccessibilityService() {
         private const val SHIFT_RANGE = 24         // 상자 아래 글자가 이만큼(픽셀) 안에서 움직였으면 따라 옮김
         const val PREFS = "akkr"
         const val KEY_ON = "translate_on"
+        // 화면 읽기(캡처) 간격, ms: 앱 화면의 '화면 읽기 간격' 버튼으로 바꿈. 길수록 게임 부담이 줄고 번역은 늦게 바뀜
+        const val KEY_INTERVAL = "capture_ms"
+        val INTERVAL_CHOICES = listOf(400, 700, 1000, 1500, 2000)
         /** 번역할 게임: 중국 서버 (빌리빌리판, 공식판) */
         val GAME_PACKAGES = setOf("com.hypergryph.arknights.bilibili", "com.hypergryph.arknights")
         @Volatile var connected = false
@@ -146,6 +149,9 @@ class ReaderService : AccessibilityService() {
 
     private fun enabled() = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(KEY_ON, true)
 
+    private fun captureMs() =
+        getSharedPreferences(PREFS, MODE_PRIVATE).getInt(KEY_INTERVAL, INTERVAL_MS.toInt()).toLong().coerceIn(200L, 5000L)
+
     private fun next(delay: Long = INTERVAL_MS) {
         if (running) bg.postDelayed(::tick, delay)
     }
@@ -172,7 +178,8 @@ class ReaderService : AccessibilityService() {
                 } catch (e: Exception) {
                     Log.w(TAG, "step", e)
                 }
-                next(if (SystemClock.uptimeMillis() - lastChange > IDLE_AFTER_MS) IDLE_INTERVAL_MS else INTERVAL_MS)
+                val base = captureMs()
+                next(if (SystemClock.uptimeMillis() - lastChange > IDLE_AFTER_MS) max(base, IDLE_INTERVAL_MS) else base)
             }
 
             override fun onFailure(errorCode: Int) {
