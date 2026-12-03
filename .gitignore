@@ -29,3 +29,6 @@ overlay/captures/
 # 파이썬·도구 설정
 __pycache__/
 .claude/
+
+# 박사 이름 등 개인 설정 (오버레이가 만듦)
+overlay/settings.json
