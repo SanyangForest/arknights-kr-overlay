@@ -32,6 +32,8 @@ from PIL import Image, ImageGrab
 import datastore
 import depot
 import drops
+import fit
+import memory as screen_memory
 import owned
 import paths
 import render
@@ -283,12 +285,12 @@ def crop_of(gray, box):
     return crop.copy()
 
 
-def find_crop(gray, box, crop):
-    """저장한 글자 그림을 box 주변에서 찾아 (닮은 정도, dx, dy)."""
+def find_crop(gray, box, crop, search=SHIFT_SEARCH):
+    """저장한 글자 그림을 box 주변(±search px)에서 찾아 (닮은 정도, dx, dy)."""
     x0, y0 = int(box[0]), int(box[1])
     h, w = crop.shape
-    rx0, ry0 = max(0, x0 - SHIFT_SEARCH), max(0, y0 - SHIFT_SEARCH)
-    region = gray[ry0:y0 + h + SHIFT_SEARCH, rx0:x0 + w + SHIFT_SEARCH]
+    rx0, ry0 = max(0, x0 - search), max(0, y0 - search)
+    region = gray[ry0:y0 + h + search, rx0:x0 + w + search]
     if region.shape[0] < h or region.shape[1] < w:
         return 0.0, 0, 0
     res = cv2.matchTemplate(region, crop, cv2.TM_CCOEFF_NORMED)
@@ -321,6 +323,26 @@ def sample_bg(arr, box, pad=1):
     x0, y0, x1, y1 = max(0, x0 - pad), max(0, y0 - pad), min(w - 1, x1 + pad), min(h - 1, y1 + pad)
     edge = np.concatenate([arr[y0, x0:x1], arr[y1, x0:x1], arr[y0:y1, x0], arr[y0:y1, x1]])
     return tuple(int(v) for v in np.median(edge, axis=0))
+
+
+def plate_bg(arr, box, bg):
+    """글자가 작은 판(버튼·태그 알약 '被动') 위에 있으면 그 판의 색, 아니면 bg (상자 바깥 테두리 색).
+
+    OCR 상자가 판보다 크면 테두리 색이 판 바깥 색이 되어, 판 전체를 글자로 보고 지워 버렸다 (알약 가운데가 뚫림).
+    상자 안에서 가장 많은 색이 절반 가까이를 차지하는데 테두리 색은 거의 없으면 판으로 본다.
+    """
+    x0, y0, x1, y1 = (int(v) for v in box)
+    crop = arr[max(0, y0):y1, max(0, x0):x1, :3].reshape(-1, 3)
+    if len(crop) < 50:
+        return bg
+    near_bg = (np.abs(crop.astype(np.int16) - np.array(bg, dtype=np.int16)).max(axis=1) < 24).mean()
+    q = crop // 16
+    codes = (q[:, 0].astype(np.int32) << 8) | (q[:, 1].astype(np.int32) << 4) | q[:, 2]
+    vals, counts = np.unique(codes, return_counts=True)
+    top = counts.argmax()
+    if counts[top] / len(codes) > 0.45 and near_bg < 0.2:
+        return tuple(int(v) for v in np.median(crop[codes == vals[top]], axis=0))
+    return bg
 
 
 def sample_fg(arr, box, bg):
@@ -396,12 +418,90 @@ def split_gaps(result, arr, keep=None):
     return out
 
 
+def ink_size(arr, box, bg, line_h, vertical=False):
+    """원문 글자의 실제 높이(세로쓰기면 폭), 픽셀. 못 재면 None. 한국어 글자 크기를 원문에 맞출 때 쓴다 (fit.base_size).
+
+    OCR 상자는 글자보다 위아래로 넉넉해서(줄 높이의 0.64~1.0배가 글자) 상자 높이로 정하면 크기가 들쭉날쭉하다.
+    상자 안에서 배경색과 다른 픽셀이 있는 행(세로쓰기면 열)을 잇고, 여러 줄이면 줄마다 잰 높이의 가운데값.
+    """
+    x0, y0, x1, y1 = (int(v) for v in box)
+    crop = arr[max(0, y0):y1, max(0, x0):x1, :3]
+    if crop.shape[0] < 4 or crop.shape[1] < 4:
+        return None
+    ink = np.abs(crop.astype(np.int16) - np.array(bg, dtype=np.int16)).max(axis=2) > 48
+    if ink.mean() > 0.5:  # 배경이 그림이라 글자와 배경을 못 가름 (일러스트 위 '较慢'): 줄 높이로 어림
+        return None
+    prof = ink.sum(axis=0 if vertical else 1)
+    if prof.max() < 2:
+        return None
+    on = np.flatnonzero(prof >= max(2, prof.max() * 0.08))
+    # 한 글자 안의 빈 행('三')은 잇고, 줄 사이 간격에서 끊는다
+    cuts = np.flatnonzero(np.diff(on) > max(2, line_h * 0.15))
+    runs = []
+    for seg in np.split(on, cuts + 1):
+        band = seg[-1] - seg[0] + 1
+        if band < line_h * 0.3:
+            continue
+        # 줄 안에서 열(세로쓰기면 행)마다 잰 글자 높이의 75% 값: 한 줄에 큰 숫자·아이콘이 섞여도
+        # ('礼包限时上架' 옆의 큰 '24') 한자 높이를 잰다. 한자는 대부분의 열이 글자 높이를 거의 다 채운다
+        part = ink[seg[0]:seg[-1] + 1, :] if not vertical else ink[:, seg[0]:seg[-1] + 1].T
+        filled = part.any(axis=0)
+        if filled.sum() < 3:
+            runs.append(band)
+            continue
+        top = np.argmax(part, axis=0)
+        bottom = part.shape[0] - np.argmax(part[::-1], axis=0)
+        runs.append(min(band, float(np.percentile((bottom - top)[filled], 75))))
+    return float(np.median(runs)) if runs else None
+
+
+ROOM_TOL = 40  # 배경색과 이 차이 안의 픽셀은 배경 (bg_room)
+
+
+def bg_room(arr, box, bg, line_h):
+    """원문 상자 둘레로 배경색이 이어지는 거리 (왼쪽, 오른쪽, 아래), 픽셀. 번역이 원문보다 길 때 넓혀도 되는 만큼.
+
+    free_space는 다른 글자 상자만 피하므로, 옆의 아이콘·버튼 테두리·그림 위로 한국어가 넘쳐 나갔다
+    (메일 목록의 오른쪽 맞춤 날짜가 아이템 그림 위로). 원문 줄 높이 범위의 열(아래는 행)마다 배경색 픽셀이
+    85% 넘으면 배경으로 보고, 배경이 아닌 열이 세 개 잇달아 나오는 곳까지. 배경이 그림이면 거의 0 (원래 자리 안에서 줄임).
+    """
+    x0, y0, x1, y1 = (int(v) for v in box)
+    H, W = arr.shape[:2]
+    x0, y0, x1, y1 = max(0, x0), max(0, y0), min(W, x1), min(H, y1)
+    bgv = np.array(bg, dtype=np.int16)
+
+    def run(region, axis, reverse=False):
+        if region.size == 0:
+            return 0
+        near = (np.abs(region.astype(np.int16) - bgv).max(axis=2) < ROOM_TOL).mean(axis=axis) >= 0.85
+        bad = np.concatenate([~(near[::-1] if reverse else near), [True, True, True]])
+        return int(np.flatnonzero(bad[:-2] & bad[1:-1] & bad[2:])[0])
+
+    span = int(max(line_h * 12, 200))
+    # 두 줄(열)에 하나만 봐도 충분 (항목당 1ms 남짓 → 절반)
+    return (run(arr[y0:y1:2, max(0, x0 - span):x0], 0, reverse=True),
+            run(arr[y0:y1:2, x1:min(W, x1 + span)], 0),
+            run(arr[y1:min(H, y1 + int(line_h * 4)), x0:x1:2], 1))
+
+
 def item_from(m, box, how, zh, ko, arr, **extra):
-    """번역 상자 항목. 배경색과 원문 글자색을 함께 잰다."""
-    bg = sample_bg(arr, box)
+    """번역 상자 항목. 배경색과 원문 글자색, 원문 글자 높이를 함께 잰다.
+
+    avail(넓힐 수 있는 폭·높이)은 둘레 배경이 이어지는 만큼으로 줄이고, 왼쪽으로 비켜설 수 있는 폭(room_l)을 붙인다.
+    스토리 대사는 대사창 전체 자리(full_box)를 이미 잡았으므로 그대로.
+    """
+    bg = plate_bg(arr, box, sample_bg(arr, box)) if ko else sample_bg(arr, box)
+    vertical = m.get("vertical", False)
+    if ko and "avail" in extra and how != "story" and not vertical:
+        left, right, down = bg_room(arr, box, bg, m["line_h"])
+        x0, y0, x1, y1 = box
+        aw, ah = extra["avail"]
+        extra = {**extra, "avail": (max(x1 - x0, min(aw, x1 + right - x0)), max(y1 - y0, min(ah, y1 + down - y0))),
+                 "room_l": left}
     return {"key": normalize(zh) if how != "label" else "label:" + zh, "box": box, "line_h": int(m["line_h"]),
-            "vertical": m.get("vertical", False), "zh": m.get("text", zh), "how": how, "ko": ko,
-            "bg": bg, "fg": sample_fg(arr, box, bg) if ko else None, **extra}
+            "vertical": vertical, "zh": m.get("text", zh), "how": how, "ko": ko,
+            "bg": bg, "fg": sample_fg(arr, box, bg) if ko else None,
+            "ink": ink_size(arr, box, bg, m["line_h"], vertical) if ko else None, **extra}
 
 
 class Worker(threading.Thread):
@@ -424,6 +524,8 @@ class Worker(threading.Thread):
         self.depot = None           # 창고 인식 (처음 창고를 볼 때 템플릿을 읽음)
         self.enabled = True
         self.always = False
+        # 화면 읽기 간격 (초): 트레이 '화면 읽기 간격'에서 바꿈 (settings.json capture_interval). 길수록 게임 부담이 줆
+        self.interval = float(load_settings().get("capture_interval", INTERVAL))
         self.last_thumb = None
         self.prev_thumb = None
         self.motion = np.zeros((108, 192), dtype=np.float32)  # 픽셀별 최근 변화 빈도
@@ -439,6 +541,10 @@ class Worker(threading.Thread):
         self.capture_error = None
         self.excluded = threading.Event()
         self.excluded.set()
+        self.last_cap = 0.0  # 마지막으로 인식한 화면을 찍은 시각 (화면 전환 알림에 같이 보냄)
+        # 화면 기억 (memory.py, 오버레이가 넣음): OCR 하기 전에 같은 화면 그림으로 기억한 글자 모양을 먼저 맞춰 본다.
+        # 따로 스레드를 두고 0.06초마다 화면을 더 찍었더니 게임이 조금씩 멈춰서(11-26 시험), 일꾼이 찍은 화면만 쓴다
+        self.memory = None
 
     def _check_window_capture(self, x, y, w, h):
         """게임 창만 찍기가 되는지 (권한이 없으면 실패, 그려지지 않는 창이면 검은 화면).
@@ -454,7 +560,7 @@ class Worker(threading.Thread):
 
     def run(self):
         while self.running:
-            time.sleep(INTERVAL)
+            time.sleep(self.interval)
             if not self.enabled or not game_active(self.game, self.always):
                 continue
             x, y, w, h = client_rect(self.game)
@@ -491,6 +597,7 @@ class Worker(threading.Thread):
                 # 잠금 화면·UAC 확인 창(보안 데스크톱)이 떠 있는 동안은 캡처가 실패한다. 잠시 뒤 다시
                 time.sleep(1)
                 continue
+            t_cap = time.time()
             thumb = np.asarray(img.convert("L").resize((192, 108)), dtype=np.float32)
             # 0.2초마다 바뀐 픽셀을 누적해 '늘 움직이는 부분'(Live2D, 배경 효과)을 배운다
             if self.prev_thumb is not None:
@@ -515,15 +622,23 @@ class Worker(threading.Thread):
                 continue
             self.last_thumb = thumb
             self.last_ocr = time.time()
+            prev_cap, self.last_cap = self.last_cap, t_cap
             if diff >= SCENE_CHANGE or whole_ratio >= SCENE_FRACTION:
-                self.out.put(("clear", None))
+                # (찍은 시각, 앞서 인식한 화면을 찍은 시각): 그 사이에 빠른 확인이 이미 화면 전환을 알렸으면 오버레이가 무시
+                self.out.put(("clear", (t_cap, prev_cap)))
                 self.motion[:] = 0  # 새 화면의 움직이는 부분은 다시 배운다
                 print(f"화면 전환 (변화 {diff:.1f}, 바뀐 비율 {whole_ratio:.0%})", flush=True)
 
+            arr = np.asarray(img)
+            if self.memory is not None:
+                # OCR(0.2~0.5초)을 기다리지 않고, 기억한 글은 이 화면에서 바로 띄운다
+                gray = cv2.cvtColor(arr, cv2.COLOR_RGB2GRAY)
+                self.memory.use_size((w, h))
+                self.out.put(("fast", ((x, y, w, h), self.memory.lookup(gray), arr, gray, t_cap)))
             t = time.perf_counter()
-            items, lines = self.analyze(np.asarray(img), w, h)
+            items, lines = self.analyze(arr, w, h)
             ms = (time.perf_counter() - t) * 1000
-            self.out.put(("result", ((x, y, w, h), items, ms, img, ~static)))
+            self.out.put(("result", ((x, y, w, h), items, ms, img, ~static, t_cap)))
             if self.recorder:
                 self.recorder.save(img, lines)
 
@@ -554,8 +669,16 @@ class Worker(threading.Thread):
                               and self.matcher.is_tail_of(m["text"], it["full_zh"])), None)
                 key = None if above else self.vocab.guess(screen, m["text"])
                 if above:
+                    root_i = above.get("root_i", items.index(above))
                     items.append(item_from({**m, "vertical": False}, box, "tail", m["text"], "", arr,
-                                           avail=(box[2] - box[0], box[3] - box[1]), full_zh=above["full_zh"]))
+                                           avail=(box[2] - box[0], box[3] - box[1]), full_zh=above["full_zh"],
+                                           root_i=root_i))
+                    # 꼬리 줄 자리는 원문만 지우고 비므로, 문장 전체 번역이 그 자리까지 쓰게 한다.
+                    # 예전에는 꼬리 줄을 다른 글자로 보고 피해서, 첫 줄 자리에 문단 전체를 아주 작게 눌러 담았음 (스테이지 설명)
+                    root = items[root_i]
+                    rx0, ry0 = root["box"][:2]
+                    aw, ah = root["avail"]
+                    root["avail"] = (max(aw, box[2] - rx0), max(ah, box[3] - ry0))
                 elif key and key in self.matcher.table:
                     # 잘리거나 가려져 일부만 읽힌 글: 이 화면에 나오는 문구 중 하나로 정해지면 그 번역 ('造站' → 制造站)
                     zh, ko = self.matcher.table[key]
@@ -576,6 +699,9 @@ class Worker(threading.Thread):
                     (it["ko"] == ko or it["full_zh"] == zh or set(normalize(it["zh"])) <= set(zh))]
             # 다른 번역이 그 자리를 대부분 덮고 있을 때만 건너뜀 (말풍선이 살짝 닿은 정도는 그림)
             if any(covered_ratio(box, it["box"]) >= 0.5 for it in items if it not in same):
+                continue
+            # OCR이 같은 글자를 다른 자리에서 읽었으면 화면 지도의 자리가 틀린 것 (창 크기·비율이 달라서): 그리지 않음
+            if any(it["full_zh"] == zh or normalize(it["zh"]) == zh for it in items if it not in same):
                 continue
             for it in same:
                 items.remove(it)
@@ -761,6 +887,13 @@ class Overlay:
         if record_dir:
             self.worker.recorder = Recorder(record_dir)
         self.worker.start()
+        # 화면 기억 (settings.json "screen_memory": false로 끔)
+        self.memory = screen_memory.ScreenMemory() if load_settings().get("screen_memory", True) else None
+        self.worker.memory = self.memory
+        self.settings_mtime = None  # settings.json을 마지막으로 읽은 때의 수정 시각 (설정 창에서 바꾸면 다시 읽음)
+        self.settings_checked = 0.0
+        self.last_clear = 0.0     # 마지막으로 화면 전환으로 지운 시각 (그보다 먼저 찍은 화면의 인식 결과는 버림)
+        self.fast_clear_at = 0.0  # 빠른 확인이 마지막으로 화면 전환을 알린 시각
         if show_in_capture:
             self.set_show_in_capture(True)
         self.visible = True
@@ -821,6 +954,8 @@ class Overlay:
             self.exit_reason = "종료 요청"
         if self.exit_reason:
             self.worker.running = False
+            if self.memory:
+                self.memory.save()
             self.worker.vocab.save()
             self.log.close()
             self.trace_log.close()
@@ -851,6 +986,9 @@ class Overlay:
                 print(f"점검 기록 {'켬: ' + str(payload) if payload else '끔'}", flush=True)
             elif kind == "show_in_capture":
                 self.set_show_in_capture(payload)
+            elif kind == "interval":
+                self.worker.interval = float(payload)
+                print(f"화면 읽기 간격 {payload}초", flush=True)
             elif kind == "style":
                 # 그리는 방식을 바꾸면 보이던 상자는 지우고 다음 인식 결과부터 새 방식으로 (원문 지운 조각을 새로 만듦)
                 render.STYLE = payload
@@ -865,18 +1003,85 @@ class Overlay:
                 print(f"방송·화면 공유에 보이기: {self.capture_note}", flush=True)
                 if self.notify:
                     self.notify(self.capture_note)
-            elif kind == "clear":
-                if self.shown_items:
-                    self.trace(f"모두 지움(화면 전환) {len(self.shown_items)}개")
-                changed |= bool(self.shown_items)
-                self.shown_items.clear()
-            elif self.visible:
-                changed |= self.update_items(*payload)
+            else:
+                changed |= self.screen_event(kind, payload)
+        if time.time() - self.settings_checked > 1.0:
+            self.settings_checked = time.time()
+            changed |= self._reload_settings()
+        if self.memory:
+            self.memory.maybe_save()
         if changed:
             self.redraw()
         self.root.after(30, self.tick)
 
-    def update_items(self, geometry, items, ms, img=None, animated=None):
+    def _reload_settings(self):
+        """settings.json이 바뀌었으면(설정 창·트레이 메뉴) 다시 읽어 바로 반영한다. 다시 그려야 하면 True."""
+        try:
+            mtime = SETTINGS.stat().st_mtime
+        except OSError:
+            return False
+        if mtime == self.settings_mtime:
+            return False
+        self.settings_mtime = mtime
+        s = load_settings()
+        changed = False
+        scale = float(s.get("text_scale", 1.0))
+        if abs(scale - fit.SCALE) > 1e-6:
+            fit.SCALE = scale
+            for entry in self.shown_items.values():
+                entry["layer_for"] = None  # 띄워 둔 글도 새 크기로 다시 그림
+            changed = True
+            print(f"글자 크기 {scale:.0%}", flush=True)
+        self.worker.interval = float(s.get("capture_interval", INTERVAL))
+        want_memory = bool(s.get("screen_memory", True))
+        if want_memory != (self.memory is not None):
+            if self.memory:
+                self.memory.save()
+            self.memory = screen_memory.ScreenMemory() if want_memory else None
+            self.worker.memory = self.memory
+            print(f"화면 기억 {'켬' if want_memory else '끔'}", flush=True)
+        style = s.get("render_style", "natural")
+        if style != render.STYLE:
+            render.STYLE = style
+            changed |= bool(self.shown_items)
+            self.shown_items.clear()
+            self.worker.last_thumb = None
+            print(f"그리는 방식: {style}", flush=True)
+        capture = bool(s.get("show_in_capture"))
+        if capture != self.worker.want_window_capture:
+            self.set_show_in_capture(capture)
+        return changed
+
+    def screen_event(self, kind, payload):
+        """일꾼·빠른 확인이 보낸 화면 소식 하나를 반영한다. 바뀐 게 있으면 True.
+
+        clear  (찍은 시각, 앞서 인식한 화면을 찍은 시각 | None=빠른 확인): 화면 전환
+        fast   화면 기억으로 찾은 글 (일꾼이 OCR 전에 보냄, add_remembered)
+        result OCR 인식 결과 (update_items)
+        """
+        if kind == "clear":
+            t, since = payload if payload else (time.time(), None)
+            if since is None:
+                self.fast_clear_at = t
+            elif self.fast_clear_at >= since:
+                return False  # 빠른 확인이 이 화면 전환을 이미 알리고 지웠음 (그 뒤에 띄운 기억한 글을 지우지 않게)
+            self.last_clear = max(self.last_clear, t)
+            # 전환을 알린 화면보다 나중에 띄운 글(멈춘 새 화면에서 기억으로 띄운 것)은 남긴다
+            gone = [k for k, e in self.shown_items.items() if e.get("added", 0) < t]
+            if gone:
+                self.trace(f"모두 지움(화면 전환) {len(gone)}개")
+            for k in gone:
+                del self.shown_items[k]
+            return bool(gone)
+        if not self.visible:
+            return False
+        if kind == "fast":
+            return self.add_remembered(*payload)
+        if len(payload) > 5 and payload[5] < self.last_clear:
+            return False  # 화면 전환 전에 찍은 화면의 인식 결과: 이미 사라진 화면이라 버림
+        return self.update_items(*payload)
+
+    def update_items(self, geometry, items, ms, img=None, animated=None, t_cap=None):
         """새 인식 결과를 화면의 상자들과 합친다. 바뀐 게 있으면 True.
 
         animated: 축소 화면 크기의 '늘 움직이는 부분' 표시 (Worker.motion). 그 위의 상자는 화면 비교로 지우지 않는다.
@@ -885,11 +1090,10 @@ class Overlay:
         arr = np.asarray(img) if img is not None else None
         gray = cv2.cvtColor(arr, cv2.COLOR_RGB2GRAY) if arr is not None else None
         changed = False
-        if geometry != self.geometry:
-            x, y, w, h = geometry
-            self.root.geometry(f"{w}x{h}+{x}+{y}")
-            self.geometry = geometry
-            changed = True
+        changed |= self._set_geometry(geometry)
+        fp = screen_memory.fingerprint(gray) if self.memory and gray is not None else None
+        if self.memory:
+            self.memory.use_size(geometry[2:])
         seen = set()
         for it in items:
             # 같은 문구가 여러 곳에 있을 수 있으므로 (목록의 '行动后' 등) 문구 + 가장 가까운 위치로 짝짓는다
@@ -915,6 +1119,7 @@ class Overlay:
                 if arr is not None:
                     render.attach_patch(it, arr)  # 자연스럽게 그리기: 이 화면에서 원문을 지운 배경 조각
                 self.shown_items[sid] = {"item": it, "misses": 0, "born": 0.0 if replaces else time.time(),
+                                         "added": time.time(), "hits": 1,
                                          "crop": crop_of(gray, it["box"]) if gray is not None else None}
                 self.log.write(f"[{it['how']}] {it['zh']}\t→ {it['ko']}\n")
                 self.trace(f"새로 {it['zh'][:20]} {it['box']}")
@@ -922,6 +1127,10 @@ class Overlay:
                 continue
             cur["misses"] = 0
             cur["pending"] = None  # 원래 번역이 다시 읽혔으므로 바꾸려던 후보는 버림
+            cur["hits"] = cur.get("hits", 1) + 1
+            if fp is not None and cur["hits"] >= screen_memory.MIN_HITS and cur["item"]["ko"] == it["ko"]:
+                # 두 번 넘게 같은 자리에 읽힌 글: 화면 기억에 넣는다 (이미 있으면 본 시각만 고침)
+                self.memory.learn(it, screen_memory.crop_of(gray, it["box"]), fp)
             # 번역이 같고 상자가 대부분 겹치면 처음 상자를 그대로 둔다. OCR이 옆 아이콘을 넣었다 뺐다 하며
             # 상자 크기가 바뀌어도(창고 위 '⏰5天' / '5天') 번역 상자가 흔들리지 않게
             # (긴 글인 말풍선·대사는 줄 합치기 결과에 따라 상자가 커질 수 있으므로 매번 새 상자를 따름)
@@ -945,7 +1154,8 @@ class Overlay:
         now = time.time()
         for key in list(self.shown_items):
             entry = self.shown_items[key]
-            if key in seen:
+            if key in seen or (t_cap is not None and entry.get("added", 0) > t_cap):
+                # 이 인식 결과의 화면보다 나중에 띄운 글(기억으로 띄운 것)은 이 결과로 판단하지 않음
                 entry["unseen_since"] = None
                 continue
             # 새로 그린 상자가 옛 상자 자리를 대부분 덮거나 같은 번역이 다른 자리에 새로 나왔으면 옛 상자는 바로 지운다
@@ -993,6 +1203,60 @@ class Overlay:
             print(f"인식+매칭 {ms:4.0f}ms, 표시 중 {len(self.shown_items)}개", flush=True)
         return changed
 
+    def _set_geometry(self, geometry):
+        if geometry == self.geometry:
+            return False
+        x, y, w, h = geometry
+        self.root.geometry(f"{w}x{h}+{x}+{y}")
+        self.geometry = geometry
+        return True
+
+    def add_remembered(self, geometry, found, arr, gray, t):
+        """화면 기억 결과: 기억한 글 중 아직 안 띄운 것을 바로 띄우고, 띄운 글 중 원문 모양이 사라진 것을 지운다."""
+        changed = self._set_geometry(geometry)
+        animated = self.worker.motion >= MOTION_MAX
+        # 원문 글자 모양이 두 번 잇달아 전혀 안 보인 상자는 지움 (다음 OCR 결과까지 기다리지 않음).
+        # 보이면 자리를 따라 옮긴다 (홈 메뉴판은 마우스를 따라 조금씩 움직여, 옛 자리 둘레만 찾으면 놓침)
+        for key, entry in list(self.shown_items.items()):
+            it = entry["item"]
+            if it["how"] in render.PANELS or entry.get("crop") is None or entry.get("added", 0) >= t:
+                continue
+            score, dx, dy = find_crop(gray, it["box"], entry["crop"])
+            if score < MATCH_GONE:
+                # 홈 메뉴판처럼 크게 움직였을 수 있으니 넓게 한 번 더 찾아 봄
+                score, dx, dy = find_crop(gray, it["box"], entry["crop"], SHIFT_SEARCH * 4)
+            if score >= MATCH_SAME:
+                entry["fast_miss"] = 0
+                if dx or dy:
+                    x0, y0, x1, y1 = it["box"]
+                    entry["item"] = {**it, "box": (x0 + dx, y0 + dy, x1 + dx, y1 + dy)}
+                    changed = True
+            elif score < MATCH_GONE and self._animated_ratio(it["box"], animated) <= MOTION_ITEM:
+                entry["fast_miss"] = entry.get("fast_miss", 0) + 1
+                if entry["fast_miss"] >= 2:
+                    self.trace(f"지움(빠른 확인, 글자 그림 {score:.2f}) {it['zh'][:20]}")
+                    del self.shown_items[key]
+                    changed = True
+        now = time.time()
+        used = set()
+        for it in found:
+            sid = self._match_shown(it, used)
+            if sid in self.shown_items:
+                used.add(sid)
+                continue
+            # 다른 번역이 이미 그 자리에 있으면 OCR 쪽을 믿음
+            if any(covered_ratio(it["box"], e["item"]["box"]) >= 0.5 or covered_ratio(e["item"]["box"], it["box"]) >= 0.5
+                   for e in self.shown_items.values() if e["item"]["how"] not in render.PANELS):
+                continue
+            render.attach_patch(it, arr)
+            self.shown_items[sid] = {"item": it, "misses": 0, "born": now, "added": now, "hits": 1,
+                                     "crop": crop_of(gray, it["box"])}
+            used.add(sid)
+            self.log.write(f"[mem] {it['zh']}\t→ {it['ko']}\n")
+            self.trace(f"기억 {it['zh'][:20]} {it['box']} ({it.get('mem')})")
+            changed = True
+        return changed
+
     def _drop_nested(self):
         """같은 글을 두 상자가 겹쳐 보이면 오래된 쪽을 지운다. 바뀐 게 있으면 True.
 
@@ -1023,7 +1287,8 @@ class Overlay:
 
     def trace(self, msg):
         """상자가 바뀌거나 지워진 이유 (깜빡임 원인 점검용, overlay_trace.txt)."""
-        self.trace_log.write(f"{time.strftime('%H:%M:%S')} {msg}\n")
+        now = time.time()  # 밀리초까지 (화면 기억으로 띄운 시각과 OCR 결과 시각을 견줄 수 있게)
+        self.trace_log.write(f"{time.strftime('%H:%M:%S', time.localtime(now))}.{int(now * 1000) % 1000:03d} {msg}\n")
         self.trace_log.flush()
 
     def _short_rival(self, it, used):

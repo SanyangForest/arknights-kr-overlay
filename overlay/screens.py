@@ -34,20 +34,30 @@ SEARCH = 90          # 예상 위치 주변 이 픽셀 안에서 원문 글자 �
 MATCH_MIN = 0.55     # 이보다 덜 닮았으면 글자가 안 보이는 것 (UI 숨김 등): 그리지 않음
 
 
-def _template(path):
-    if path not in _templates:
-        _templates[path] = cv2.imread(str(paths.CODE / path), cv2.IMREAD_GRAYSCALE)
-    return _templates[path]
+def _template(path, scale=1.0):
+    key = (path, round(scale, 3))
+    if key not in _templates:
+        tpl = cv2.imread(str(paths.CODE / path), cv2.IMREAD_GRAYSCALE)
+        if tpl is not None and key[1] != 1.0:
+            tpl = cv2.resize(tpl, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_LINEAR)
+        _templates[key] = tpl
+    return _templates[key]
 
 
-def _locate(gray, box, path):
-    """box 주변에서 원문 글자 그림(template)을 찾아 실제 자리. 못 찾으면 None."""
-    tpl = _template(path)
+def _locate(gray, box, path, scale=1.0, extra_x=0):
+    """box 주변에서 원문 글자 그림(template)을 찾아 실제 자리. 못 찾으면 None.
+
+    scale: 게임 화면이 기준(1600x900)과 다르면 UI 배율 (템플릿을 그만큼 키우거나 줄임).
+    extra_x: 화면 비율이 16:9가 아니면 왼쪽·오른쪽에 붙은 UI가 그만큼 옆으로 밀리므로 가로로 더 찾는다.
+    """
+    tpl = _template(path, scale)
     if gray is None or tpl is None:
         return box
     th, tw = tpl.shape
-    x0, y0 = max(0, box[0] - SEARCH), max(0, box[1] - SEARCH)
-    x1, y1 = min(gray.shape[1], box[0] + tw + SEARCH), min(gray.shape[0], box[1] + th + SEARCH)
+    sy = int(SEARCH * scale)
+    sx = sy + int(extra_x)
+    x0, y0 = max(0, box[0] - sx), max(0, box[1] - sy)
+    x1, y1 = min(gray.shape[1], box[0] + tw + sx), min(gray.shape[0], box[1] + th + sy)
     region = gray[y0:y1, x0:x1]
     if region.shape[0] < th or region.shape[1] < tw:
         return None
@@ -85,8 +95,11 @@ def labels_for(screen_id, screens, w, h, ocr=(), image=None):
         for l in s["labels"]:
             x0, y0, x1, y1 = l["box"]
             box = (int(ax * x0 * sx + bx), int(ay * y0 * sy + by), int(ax * x1 * sx + bx), int(ay * y1 * sy + by))
-            if l.get("template") and (w, h) == (REF_W, REF_H):  # 그림 찾기는 기준 크기 화면에서만
-                box = _locate(gray, box, l["template"])
+            if l.get("template"):
+                # 기준 크기가 아니면 템플릿을 UI 배율만큼 바꿔 찾는다 (예전에는 기준 크기에서만 찾아서, 16:9가 아닌
+                # 창(최대화한 1918x1009)에서는 '친구'·'파일'이 타일 밖 엉뚱한 자리에 하나 더 그려졌음)
+                scale = h / REF_H if w / h >= REF_W / REF_H else w / REF_W
+                box = _locate(gray, box, l["template"], scale, abs(w - REF_W * scale))
                 if box is None:
                     continue
             out.append((box, l["zh"], l["ko"], l.get("vertical", False)))

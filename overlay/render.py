@@ -14,6 +14,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
+import fit
 import paths
 from fit import layout
 
@@ -28,6 +29,7 @@ NOTO_PATH = next((str(p) for p in NOTO_PATHS if p.exists()), None)
 STYLE = "natural"
 PAD = 3
 RADIUS = 5
+BUSY_BG = 0.45  # 원문 상자에서 배경색과 다른 픽셀이 이 비율을 넘으면 배경이 그림 (make_patch)
 # 등급 색 (공개모집 패널)
 RARITY_COLOR = {6: (255, 127, 39), 5: (255, 208, 64), 4: (205, 170, 255), 3: (170, 170, 170), 1: (190, 220, 255)}
 
@@ -50,6 +52,8 @@ class PilFont:
             self.font = ImageFont.truetype(BOLD_PATH if bold else FONT_PATH, size)
         ascent, descent = self.font.getmetrics()
         self.linespace = ascent + descent
+        box = self.font.getbbox("한")
+        self.ink_ratio = (box[3] - box[1]) / size  # 글꼴 크기에 대한 한글 높이 (fit.base_size가 원문 높이에 맞출 때 씀)
 
     def measure(self, text):
         return int(self.font.getlength(text))
@@ -76,22 +80,31 @@ def lum(c):
     return (c[0] * 299 + c[1] * 587 + c[2] * 114) / 1000
 
 
-def fill_from_around(img, mask, line_h):
+def fill_from_around(img, mask, line_h, prefer=None):
     """mask 자리를 둘레 픽셀의 가중 평균으로 메운다 (정규화한 흐림: 가려진 픽셀은 빼고 평균).
 
     cv2.inpaint는 글이 많은 화면에서 항목 20개에 0.9초 걸려 못 씀. 상자 흐림은 크기와 상관없이 빨라 1ms 안팎.
     좁은 창(글자 높이)으로 먼저 메우고, 그 안에 둘레 픽셀이 거의 없는 자리는 넓은 창으로.
+    prefer: 먼저 쓸 둘레 픽셀 (배경색과 비슷한 것). 작은 버튼('被动')의 글자를 버튼 밖 어두운 색으로 메워
+    버튼 가운데가 뚫려 보였음. 그런 픽셀이 근처에 넉넉히 있으면 그것만으로 메우고, 나머지는 아무 둘레 픽셀로.
     """
-    keep = (mask == 0).astype(np.float32)
-    src = img.astype(np.float32) * keep[..., None]
     out = img.astype(np.float32)
     todo = mask > 0
-    for k in (max(5, int(line_h) | 1), max(15, int(line_h * 3) | 1)):
-        den = cv2.blur(keep, (k, k))
-        num = cv2.blur(src, (k, k))
-        ok = todo & (den > 0.05)
-        out[ok] = num[ok] / den[ok][:, None]
-        todo &= ~ok
+    passes = []
+    if prefer is not None:
+        passes.append((prefer & (mask == 0), 0.15))
+    passes.append((mask == 0, 0.05))
+    for keep_mask, need in passes:
+        keep = keep_mask.astype(np.float32)
+        src = img.astype(np.float32) * keep[..., None]
+        for k in (max(5, int(line_h) | 1), max(15, int(line_h * 3) | 1)):
+            den = cv2.blur(keep, (k, k))
+            num = cv2.blur(src, (k, k))
+            ok = todo & (den > need)
+            out[ok] = num[ok] / den[ok][:, None]
+            todo &= ~ok
+            if not todo.any():
+                break
         if not todo.any():
             break
     if todo.any():
@@ -99,11 +112,13 @@ def fill_from_around(img, mask, line_h):
     return np.clip(out, 0, 255).astype(np.uint8)
 
 
-def make_patch(arr, box, bg, line_h):
+def make_patch(arr, box, bg, line_h, fg=None):
     """원문 글자를 지운 배경 조각: (RGBA 그림, 상자 왼쪽 위에서의 위치). 자연스럽게 그리기에서 원문 자리에 덮는다.
 
     상자 안에서 배경색(bg)과 뚜렷이 다른 픽셀(글자와 그 테두리)을 조금 넓혀 표시하고, 주변 배경으로 메운다
     (fill_from_around). 버튼 무늬·그러데이션이 그대로 남아 상자를 덮은 티가 나지 않는다. 가장자리는 서서히 투명하게.
+    배경이 그림(배너·지도)이라 배경색과 다른 픽셀이 상자 대부분이면, 글자색(fg)에 가까운 픽셀만 지운다:
+    전부 지우면 그림 위에 흐린 네모가 남았음 ('礼包限时上架' 배너, 지도 위로 넘친 스킬 설명).
     """
     x0, y0, x1, y1 = (int(v) for v in box)
     H, W = arr.shape[:2]
@@ -116,10 +131,18 @@ def make_patch(arr, box, bg, line_h):
     mask = np.zeros(diff.shape, np.uint8)
     ix0, iy0 = max(0, x0 - m - cx0), max(0, y0 - m - cy0)
     ix1, iy1 = min(cx1, x1 + m) - cx0, min(cy1, y1 + m) - cy0
-    mask[iy0:iy1, ix0:ix1] = (diff[iy0:iy1, ix0:ix1] > 48).astype(np.uint8) * 255
+    far = diff > 48
+    text = far[iy0:iy1, ix0:ix1]
+    busy = text.size and text.mean() > BUSY_BG
+    if busy and fg is not None:
+        near_fg = np.abs(crop[iy0:iy1, ix0:ix1].astype(np.int16) - np.array(fg, dtype=np.int16)).max(axis=2) < 64
+        if near_fg.mean() > 0.03:  # 글자색 픽셀이 거의 없으면 fg를 잘못 잰 것: 예전처럼 전부
+            text = text & near_fg
+    mask[iy0:iy1, ix0:ix1] = text.astype(np.uint8) * 255
     k = max(3, m * 2 + 1)
     mask = cv2.dilate(mask, np.ones((k, k), np.uint8))
-    filled = fill_from_around(crop, mask, line_h) if mask.any() else crop
+    # 배경이 단색 계열(버튼·패널)이면 배경색과 비슷한 픽셀로 먼저 메운다 (버튼 밖 색이 스며들지 않게)
+    filled = fill_from_around(crop, mask, line_h, None if busy else ~far) if mask.any() else crop
     # 덮을 범위: 상자 + m, 그 바깥 m은 서서히 투명하게
     alpha = np.zeros(diff.shape, np.float32)
     alpha[iy0:iy1, ix0:ix1] = 1.0
@@ -130,11 +153,32 @@ def make_patch(arr, box, bg, line_h):
 
 
 def text_color(bg, fg=None):
-    """원문 글자색(fg)이 배경과 충분히 다르면 그 색, 아니면 배경 밝기에 맞춰 흰색/검은색."""
-    lum = lambda c: (c[0] * 299 + c[1] * 587 + c[2] * 114) / 1000  # noqa: E731
-    if fg is not None and abs(lum(fg) - lum(bg)) >= 90:
-        return tuple(fg)
+    """원문 글자색(fg)이 배경과 구별되면 그 색, 아니면 배경 밝기에 맞춰 흰색/검은색.
+
+    예전에는 밝기 차이 90 이상만 원문 색을 써서, 밝은 회색 위 파란 날짜('25日后过期')가 검은색,
+    어두운 바탕의 흐린 회색(누를 수 없는 '收取')이 흰색으로 바뀌었다. 밝기 차이가 작아도 색이 뚜렷이 다르면 원문 색.
+    """
+    if fg is not None:
+        dist = sum((a - b) ** 2 for a, b in zip(fg, bg)) ** 0.5
+        if abs(lum(fg) - lum(bg)) >= 45 or dist >= 110:
+            return tuple(fg)
     return (255, 255, 255) if lum(bg) < 140 else (17, 17, 17)
+
+
+def fit_item(it, font_for):
+    """(글자 크기, 줄 목록): 오른쪽 빈 공간에 왼쪽으로 비켜설 수 있는 폭(room_l)까지 더해 맞춘다."""
+    aw, ah = it["avail"]
+    return layout(it["ko"], it["box"], it["line_h"], aw + it.get("room_l", 0), ah, font_for,
+                  it.get("vertical", False), it.get("ink"))
+
+
+def place_x(it, tx, text_w):
+    """글 왼쪽 x: 오른쪽 빈 공간(avail)을 넘으면 왼쪽으로 비켜선다 (오른쪽 맞춤 글: 메일 목록 날짜). room_l까지만."""
+    x0 = it["box"][0]
+    lo, hi = x0 - it.get("room_l", 0), x0 + it["avail"][0]
+    if tx + text_w > hi:
+        tx = hi - text_w
+    return max(lo, tx)
 
 
 def item_layer(it):
@@ -147,19 +191,20 @@ def item_layer(it):
         rect = (x0 - 2, y0 - 2, x1 + 2, y1 + 2)
         img = Image.new("RGBA", (rect[2] - rect[0], rect[3] - rect[1]), bg + (255,))
         return img, rect[:2], rect
-    size, lines = layout(it["ko"], it["box"], it["line_h"], *it["avail"], font, it.get("vertical", False))
+    size, lines = fit_item(it, font)
     f = font(size)
     text_h = len(lines) * f.linespace
     ty = y0 + max(0, (y1 - y0 - text_h) // 2)
     text_w = max((f.measure(line) for line in lines), default=0)
-    rect = (x0 - PAD, min(y0, ty) - PAD, max(x1, x0 + text_w) + PAD, max(y1, ty + text_h) + PAD)
+    tx = place_x(it, x0, text_w)
+    rect = (min(x0, tx) - PAD, min(y0, ty) - PAD, max(x1, tx + text_w) + PAD, max(y1, ty + text_h) + PAD)
     w, h = rect[2] - rect[0], rect[3] - rect[1]
     img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     d = ImageDraw.Draw(img, "RGBA")
     d.rounded_rectangle((0, 0, w - 1, h - 1), radius=min(RADIUS, h // 3), fill=bg + (255,))
     fg = text_color(bg, it.get("fg")) + (255,)
     for i, line in enumerate(lines):
-        d.text((x0 - rect[0], ty - rect[1] + i * f.linespace), line, font=f.font, fill=fg)
+        d.text((tx - rect[0], ty - rect[1] + i * f.linespace), line, font=f.font, fill=fg)
     return img, rect[:2], rect
 
 
@@ -176,16 +221,20 @@ def natural_layers(it):
     ko = it["ko"]
     if not ko:  # 줄바꿈 꼬리: 원문만 지움
         return out
-    size, lines = layout(ko, it["box"], it["line_h"], *it["avail"], natural_font, it.get("vertical", False))
+    size, lines = fit_item(it, natural_font)
     f = natural_font(size)
     text_h = len(lines) * f.linespace
     text_w = max((f.measure(line) for line in lines), default=0)
     ty = y0 + (y1 - y0 - text_h) // 2
+    if len(lines) > 1 and text_h > y1 - y0:
+        # 원문보다 줄이 늘어 아래 빈 공간(꼬리 줄 자리 등)으로 내려가는 글: 첫 줄을 원문 첫 줄에 맞추고 아래로
+        # (가운데 맞춤이면 위 글자(스테이지 이름)를 덮었음)
+        ty = y0 + (min(it["line_h"], y1 - y0) - f.linespace) // 2
     short = len(lines) == 1 and len(it["zh"]) <= 8 and not it.get("vertical") and text_w <= (x1 - x0) * 1.4
-    tx = x0 + ((x1 - x0) - text_w) // 2 if short else x0
+    tx = place_x(it, x0 + ((x1 - x0) - text_w) // 2 if short else x0, text_w)
     bg = tuple(it["bg"])
     fg = text_color(bg, it.get("fg"))
-    o = 2 if abs(lum(fg) - lum(bg)) < 60 else 0  # 글자색이 배경과 비슷할 때만 테두리 (text_color가 대개 막아 줌)
+    o = 2 if abs(lum(fg) - lum(bg)) < 45 else 0  # 밝기가 비슷할 때만 테두리 (색으로만 구별되는 글자: 회색 위 빨강 등)
     img = Image.new("RGBA", (text_w + o * 2 + 2, text_h + o * 2 + 2), (0, 0, 0, 0))
     d = ImageDraw.Draw(img, "RGBA")
     edge = (0, 0, 0, 170) if lum(bg) >= 128 else (255, 255, 255, 170)
@@ -213,7 +262,7 @@ def panel_layer(it):
     자리: 기준 상자(it['box']) 바로 아래, 자리가 없으면 위. place='left'면 기준 상자 왼쪽 (스테이지 상세 칸 옆).
     """
     rows = it["rows"]
-    size = max(14, min(26, int(it["line_h"] * 0.7)))
+    size = int(max(14, min(26, it["line_h"] * 0.7)) * fit.SCALE)
     title, body = font(size, bold=True), font(size)
     width = max([title.measure(it["title"])] + [body.measure(t) for t, _ in rows]) + size * 2
     width = min(width, it["avail"][0])
@@ -354,5 +403,5 @@ class LayeredWindow:
 def attach_patch(it, arr):
     """자연스럽게 그리기면 항목에 원문을 지운 배경 조각을 붙인다 (그 화면 arr에서). 정보 패널은 해당 없음."""
     if STYLE == "natural" and it.get("how") not in PANELS and "patch" not in it:
-        it["patch"] = make_patch(arr, it["box"], it["bg"], it["line_h"])
+        it["patch"] = make_patch(arr, it["box"], it["bg"], it["line_h"], it.get("fg"))
     return it

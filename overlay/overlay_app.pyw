@@ -57,6 +57,9 @@ def make_icon(size=64):
     return img
 
 
+INTERVALS = (0.2, 0.4, 0.7, 1.0, 1.5)  # 트레이 '화면 읽기 간격' (초)
+
+
 class App:
     def __init__(self):
         self.quit = threading.Event()
@@ -71,13 +74,19 @@ class App:
         self.update_note = None    # "사전 판 … 받음 (다시 켜면 적용)" 등
         self.new_app = None        # 새 앱 버전 정보 (update.json pc_app)
         M = pystray.MenuItem
+        self.settings_open = False
         self.icon = pystray.Icon("ak_kr_overlay", make_icon(), TITLE, menu=pystray.Menu(
             M(lambda item: self.status, None, enabled=False),
             pystray.Menu.SEPARATOR,
+            M("설정… (글자 크기·화면 읽기 간격·방송 보이기 등)", self.on_settings),
             M("번역 표시 (F9)", self.on_toggle, checked=lambda item: self.is_visible(), default=True),
             M(lambda item: "방송·화면 공유에 보이기" + (f" ({self.capture_note})" if self.capture_note else ""),
-              self.on_capture, checked=lambda item: self.show_in_capture),
-            M("한국어판처럼 그리기 (원문 지우기)", self.on_style, checked=lambda item: self.natural),
+              self.on_capture, checked=lambda item: bool(self.load_settings().get("show_in_capture"))),
+            M("한국어판처럼 그리기 (원문 지우기)", self.on_style,
+              checked=lambda item: self.load_settings().get("render_style", "natural") == "natural"),
+            M("화면 읽기 간격 (길수록 게임 부담↓, 번역은 늦게)", pystray.Menu(*[
+                M(f"{v}초", self.interval_setter(v), radio=True, checked=lambda item, v=v: self.interval() == v)
+                for v in INTERVALS])),
             M("육성 계산기 열기", self.on_planner),
             M(lambda item: "박사 이름 설정" + ("" if self.load_settings().get("nickname") else " (안 함)"), self.on_nickname),
             M("점검 기록 (화면 저장)", self.on_record, checked=lambda item: self.record_dir is not None),
@@ -118,16 +127,28 @@ class App:
 
     def on_capture(self):
         """OBS·디스코드 화면 공유에 번역 상자가 보이게 (게임 창만 따로 찍어 읽음)."""
-        self.show_in_capture = not self.show_in_capture
+        self.show_in_capture = not bool(self.load_settings().get("show_in_capture"))
         settings = self.load_settings()
         settings["show_in_capture"] = self.show_in_capture
         SETTINGS.write_text(json.dumps(settings, ensure_ascii=False, indent=1), encoding="utf-8")
         if self.overlay:
             self.overlay.events.put(("show_in_capture", self.show_in_capture))
 
+    def interval(self):
+        return float(self.load_settings().get("capture_interval", 0.2))
+
+    def interval_setter(self, value):
+        def set_interval():
+            settings = self.load_settings()
+            settings["capture_interval"] = value
+            SETTINGS.write_text(json.dumps(settings, ensure_ascii=False, indent=1), encoding="utf-8")
+            if self.overlay:
+                self.overlay.events.put(("interval", value))
+        return set_interval
+
     def on_style(self):
         """그리는 방식: 원문 글자를 지우고 그 자리에 한국어를 씀(한국어판처럼) ↔ 배경색 상자로 덮음 (예전 방식)."""
-        self.natural = not self.natural
+        self.natural = self.load_settings().get("render_style", "natural") != "natural"
         style = "natural" if self.natural else "box"
         settings = self.load_settings()
         settings["render_style"] = style
@@ -183,6 +204,23 @@ class App:
         self.icon.update_menu()
         if note and note.startswith("안 됨"):
             self.icon.notify(f"방송·화면 공유에 보이기 {note}", TITLE)
+
+    def on_settings(self):
+        """설정 창 (settings_window.py). 트레이 스레드에서 따로 Tk를 띄운다 (박사 이름 입력 창과 같은 방식). 하나만."""
+        if self.settings_open:
+            return
+        self.settings_open = True
+
+        def run():
+            try:
+                import settings_window
+                settings_window.open_window(TITLE)
+            except Exception:  # noqa: BLE001
+                traceback.print_exc()
+            finally:
+                self.settings_open = False
+                self.icon.update_menu()
+        threading.Thread(target=run, daemon=True).start()
 
     def on_nickname(self):
         """게임 속 박사 이름: 대사에 이름이 들어간 문장('果然○○博士的指挥')을 찾고 번역에 이름을 넣는 데 씀.
@@ -240,7 +278,8 @@ class App:
                 self.set_status("사전 불러오는 중")
                 matcher = Matcher(str(DICT))
             # 게임을 다른 모니터에 띄워도 동작하도록 always (run_overlay.bat과 같음)
-            ov = overlay.Overlay(game, matcher, self.record_dir, None, always=True, show_in_capture=self.show_in_capture)
+            ov = overlay.Overlay(game, matcher, self.record_dir, None, always=True,
+                                 show_in_capture=bool(self.load_settings().get("show_in_capture")))
             ov.notify = self.on_capture_note
             if not self.visible:
                 ov.toggle()
