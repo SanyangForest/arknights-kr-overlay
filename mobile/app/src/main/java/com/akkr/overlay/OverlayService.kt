@@ -259,6 +259,8 @@ class OverlayService : Service() {
         if (items.isEmpty()) return
         val shownAt = SystemClock.uptimeMillis()
         val added = items.map { item ->
+            Painter.textScale = getSharedPreferences(ReaderService.PREFS, MODE_PRIVATE)
+                .getInt(ReaderService.KEY_TEXT_SCALE, 100).coerceIn(50, 200) / 100f
             val p = Painter.place(item, capW, screenH = capH)
             // 방금 치운 상자와 같은 글자가 같은 자리에 또 나왔으면 배경이 움직이는 것: 판정을 느슨하게
             val again = gone.count { g -> g.zh == item.zh && now - g.at < 10_000 && RectF.intersects(g.drawn, p.drawn) }

@@ -34,6 +34,10 @@ class Placed(val item: Item, val layout: StaticLayout?, val textTop: Float, val 
 /** 번역 상자 배치. 화면 읽기 쪽(백그라운드)에서 미리 계산해 덮는 자리를 알 수 있게 한다. */
 object Painter {
     private const val PAD = 3f
+    private const val NEAR = 0.85f  // 이만큼까지는 줄이기보다 옆·아래 빈자리를 먼저 씀
+
+    /** 글자 크기 배율 (앱 화면의 '글자 크기'). 화면 읽기 쪽이 화면마다 앱 설정에서 읽어 넣는다 */
+    @Volatile var textScale = 1f
 
     /**
      * others: 같은 화면의 다른 원문 자리. 번역문이 길어도 오른쪽 이웃(옆 카드의 이름 등)을 덮을 만큼 넓히지 않는다.
@@ -46,7 +50,10 @@ object Painter {
         // 상자마다 따로 만든 TextPaint (그리는 쪽과 함께 쓰지 않음)
         val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = item.fg }
         val rightLimit = others.filter { o -> o.left >= b.right - 2 && o.top < b.bottom && o.bottom > b.top }.minOfOrNull { it.left }
-        val layout = fit(item, paint, rightLimit ?: screenW.toFloat())
+        // 아래로는 바로 아래 글자 앞까지 (원문보다 줄이 늘어나도 됨)
+        val bottomLimit = others.filter { o -> o.top >= b.bottom - 2 && o.left < b.right && o.right > b.left }.minOfOrNull { it.top }
+        val layout = fit(item, paint, rightLimit ?: screenW.toFloat(),
+            bottomLimit ?: (if (screenH > 0) screenH.toFloat() else b.bottom + b.height() * 3))
         val textW = (0 until layout.lineCount).maxOf { layout.getLineWidth(it) }
         // 번역문이 원문 칸보다 낮으면 세로 가운데
         val top = b.top + max(0f, (b.height() - layout.height) / 2f)
@@ -58,28 +65,55 @@ object Painter {
     }
 
     /**
-     * 원문 글자 높이에서 시작해, 원문 칸에 들어갈 때까지 줄이고 필요하면 오른쪽으로 조금 넓힌다 (rightLimit 앞까지).
+     * 원문 글자 높이에서 시작해 글자 크기를 고른다 (PC판 fit.layout과 같은 순서).
+     *  1. 원래 크기에 가깝게(NEAR까지): 원문 칸 → 오른쪽으로 넓혀(rightLimit 앞까지) → 아래 빈자리까지 줄 늘려(bottomLimit 앞까지)
+     *  2. 그래도 안 되면 더 작게 줄여 같은 순서로
+     * 예전에는 줄을 늘리지 않고 원문 칸 높이에 맞을 때까지 45%까지 줄여서, 한국어가 긴 글이 갑자기 아주 작아졌다.
      * 세로 글자 칸('干/员')은 칸 너비를 글자 크기로 보고, 더 작게까지 줄일 수 있다.
      */
-    private fun fit(it: Item, paint: TextPaint, rightLimit: Float): StaticLayout {
-        val boxW = max(it.box.width(), 12f)
-        val vertical = it.box.height() > it.box.width() * 1.5f
+    private fun fit(item: Item, paint: TextPaint, rightLimit: Float, bottomLimit: Float): StaticLayout {
+        val boxW = max(item.box.width(), 12f)
+        val vertical = isVertical(item)
         // 세로 글자 칸('干/员')은 한국어가 한 줄에 들어가게 오른쪽 빈자리까지 더 넓힐 수 있다 (이웃 글자 앞까지)
-        val wider = max(boxW, min(boxW * (if (vertical) 3.5f else 1.6f), rightLimit - it.box.left - 4f))
-        val base = min((if (vertical) it.box.width() else it.lineH) * 0.85f, 80f)
-        val smallest = base * (if (vertical) 0.3f else 0.45f)
+        val wider = max(boxW, min(boxW * (if (vertical) 3.5f else 1.6f), rightLimit - item.box.left - 4f))
+        val boxH = item.box.height() * 1.25f
+        val tallH = max(boxH, bottomLimit - item.box.top - 4f)
+        val base = min((if (vertical) item.box.width() else item.lineH) * 0.85f, 80f) * textScale
+        val smallest = base * (if (vertical) 0.3f else 0.5f)
         // 띄어쓰기 없는 짧은 낱말은 중간에서 끊지 않는다 ('오퍼레이/터'): 한 줄이거나, 원문처럼 한 글자씩 세로로 쌓을 때만
-        val word = it.ko.length in 2..8 && it.ko.none { c -> c.isWhitespace() }
-        var size = base
-        while (true) {
+        val word = item.ko.length in 2..8 && item.ko.none { c -> c.isWhitespace() }
+        fun unbroken(l: StaticLayout) = !word || l.lineCount == 1 || (l.lineCount == item.ko.length && item.ko.length <= 4)
+        fun inBox(size: Float): StaticLayout? {
             paint.textSize = size
             for (w in listOf(boxW, wider)) {
-                val l = layout(it.ko, paint, w)
-                val unbroken = !word || l.lineCount == 1 || (l.lineCount == it.ko.length && it.ko.length <= 4)
-                if ((unbroken && l.height <= it.box.height() * 1.25f) || size <= smallest) return l
+                val l = layout(item.ko, paint, w)
+                if (unbroken(l) && l.height <= boxH) return l
             }
-            size *= 0.9f
+            return null
         }
+        fun tall(size: Float): StaticLayout? {
+            if (vertical) return null
+            paint.textSize = size
+            val l = layout(item.ko, paint, wider)
+            return if (unbroken(l) && l.height <= tallH) l else null
+        }
+        val near = generateSequence(base) { it * 0.95f }.takeWhile { it >= base * NEAR }.toList()
+        val small = generateSequence(base * NEAR * 0.95f) { it * 0.9f }.takeWhile { it > smallest }.toList() + smallest
+        for (group in listOf(near, small)) {
+            for (s in group) inBox(s)?.let { return it }
+            for (s in group) tall(s)?.let { return it }
+        }
+        paint.textSize = smallest
+        return layout(item.ko, paint, wider)
+    }
+
+    /**
+     * 세로로 쓴 짧은 글자 칸('干/员')인가. 예전에는 칸이 폭의 1.5배보다 높기만 하면 세로로 봐서,
+     * 좁은 칸에 여러 줄을 합친 문단도 폭 기준 글자 크기로 아주 작게 그렸다. 원문 글자 수와 한 글자 높이까지 본다.
+     */
+    private fun isVertical(item: Item): Boolean {
+        val n = Text.hanCount(item.zh)
+        return item.box.height() > item.box.width() * 1.5f && n in 1..6 && item.box.height() / n < item.box.width() * 1.6f
     }
 
     private fun layout(text: String, paint: TextPaint, width: Float): StaticLayout {

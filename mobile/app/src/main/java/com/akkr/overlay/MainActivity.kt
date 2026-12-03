@@ -103,6 +103,20 @@ class MainActivity : Activity() {
                 }
             })
             root.addView(help("화면 읽기 간격이 길수록 게임 부담이 줄고(버벅임↓), 번역은 조금 늦게 바뀝니다."))
+            // 글자 크기: 누를 때마다 다음 값 (100 → 115 → 130 → 150 → 80 → 90 → 100%)
+            root.addView(Button(this).apply {
+                fun label() { text = "글자 크기: ${textScalePct()}% (누르면 바꿈)" }
+                label()
+                setOnClickListener {
+                    val c = ReaderService.TEXT_SCALE_CHOICES
+                    val next = c[(c.indexOf(textScalePct()).coerceAtLeast(0) + 1) % c.size]
+                    getSharedPreferences(ReaderService.PREFS, MODE_PRIVATE).edit().putInt(ReaderService.KEY_TEXT_SCALE, next).apply()
+                    label()
+                }
+            })
+            root.addView(help("글자 크기는 새로 뜨는 번역부터 적용됩니다.\n" +
+                "알림창을 내려 빠른 설정의 연필(편집) 버튼 → '명방 번역' 타일을 추가하면 게임 중에도 번역을 켜고 끌 수 있습니다. " +
+                "타일을 길게 누르면 이 화면이 열립니다."))
             root.addView(help(
                 "접근성에서 '${getString(R.string.app_name)}'을 켜 두면, 명일방주를 켤 때마다 번역 상자가 뜹니다.\n" +
                     "켜기 버튼이 회색으로 막혀 있으면: 위의 '제한된 설정 허용' → 오른쪽 위 ⋮ → '제한된 설정 허용' 후 다시 켜세요.\n" +
@@ -249,6 +263,8 @@ class MainActivity : Activity() {
     }
 
     private fun isOn() = getSharedPreferences(ReaderService.PREFS, MODE_PRIVATE).getBoolean(ReaderService.KEY_ON, true)
+
+    private fun textScalePct() = getSharedPreferences(ReaderService.PREFS, MODE_PRIVATE).getInt(ReaderService.KEY_TEXT_SCALE, 100)
 
     private fun intervalMs() = getSharedPreferences(ReaderService.PREFS, MODE_PRIVATE).getInt(ReaderService.KEY_INTERVAL, 400)
 

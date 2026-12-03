@@ -50,6 +50,9 @@ class ReaderService : AccessibilityService() {
         // 화면 읽기(캡처) 간격, ms: 앱 화면의 '화면 읽기 간격' 버튼으로 바꿈. 길수록 게임 부담이 줄고 번역은 늦게 바뀜
         const val KEY_INTERVAL = "capture_ms"
         val INTERVAL_CHOICES = listOf(400, 700, 1000, 1500, 2000)
+        // 글자 크기 배율(%): 앱 화면의 '글자 크기' 버튼으로 바꿈
+        const val KEY_TEXT_SCALE = "text_scale_pct"
+        val TEXT_SCALE_CHOICES = listOf(100, 115, 130, 150, 80, 90)
         /** 번역할 게임: 중국 서버 (빌리빌리판, 공식판) */
         val GAME_PACKAGES = setOf("com.hypergryph.arknights.bilibili", "com.hypergryph.arknights")
         @Volatile var connected = false
@@ -148,6 +151,8 @@ class ReaderService : AccessibilityService() {
     }
 
     private fun enabled() = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(KEY_ON, true)
+
+    private fun textScale() = getSharedPreferences(PREFS, MODE_PRIVATE).getInt(KEY_TEXT_SCALE, 100).coerceIn(50, 200) / 100f
 
     private fun captureMs() =
         getSharedPreferences(PREFS, MODE_PRIVATE).getInt(KEY_INTERVAL, INTERVAL_MS.toInt()).toLong().coerceIn(200L, 5000L)
@@ -309,12 +314,18 @@ class ReaderService : AccessibilityService() {
         val result = ArrayList<Shown>()
         val used = HashSet<Shown>()
         var changedAny = false
+        Painter.textScale = textScale()
         for (it in items) {
             val same = shown.firstOrNull { s -> s !in used && s.p.item.zh == it.zh && overlap(s.p.item.box, it.box) >= 0.5f }
             if (same != null) {
                 used += same
-                result += same
-                continue
+                if (!grew(same.p.item.box, it.box, it.lineH)) {
+                    result += same
+                    continue
+                }
+                // 같은 글인데 원문 칸이 크게 넓어짐: 한 글자씩 나오던 대사가 다 나왔거나 잘려 읽혔던 줄이 다 읽힘.
+                // 처음 작은 칸에 맞춰 아주 작게 그린 번역을 그대로 두지 않고 새 칸에 다시 배치한다
+                Log.d(TAG, "칸이 넓어져 다시 배치: ${it.zh.take(12)}")
             }
             // 이번에 읽은 다른 글자와 이미 띄워 둔 상자 모두 (번역문이 넓어져 이웃을 덮지 않게)
             val others = items.filter { o -> o !== it }.map { o -> o.box } + shown.map { o -> o.p.item.box }
@@ -339,6 +350,10 @@ class ReaderService : AccessibilityService() {
             publish()
         }
     }
+
+    /** 원문 칸이 눈에 띄게 커졌나 (넓이 1.3배 넘게, 또는 반 줄 넘게 높아짐) */
+    private fun grew(old: RectF, new: RectF, lineH: Float) =
+        new.width() * new.height() > old.width() * old.height() * 1.3f || new.height() > old.height() + lineH * 0.5f
 
     /** 두 상자가 겹친 넓이 / 작은 쪽 넓이 */
     private fun overlap(a: RectF, b: RectF): Float {
