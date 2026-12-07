@@ -9,7 +9,7 @@ upstream(ArknightsAssets/ArknightsGamedata, data/gamedata에 받아 둠)을 받�
    "untranslated": 줄 수, "chars": 글자 수, "names": 새 고유명사 수, "error": 오류 (있을 때만)}
   new = CN이나 KR 판이 바뀌었음. 판이 그대로여도 번역 안 된 문장이 남아 있으면 untranslated로 알 수 있다.
 
-사용: .venv\\Scripts\\python.exe tools\\check_update.py [--no-fetch]
+사용: .venv\\Scripts\\python.exe check_update.py [--no-fetch]
 """
 
 import csv
