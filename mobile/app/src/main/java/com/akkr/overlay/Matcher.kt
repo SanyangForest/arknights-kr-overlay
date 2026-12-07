@@ -502,6 +502,16 @@ class Matcher(private val dict: Dict) {
         return Text.hasHan(q) && z.length > q.length + 6 && z.endsWith(q)
     }
 
+    /**
+     * text로 시작하는 사전 문장들의 키(정규화한 원문). 앞부분이 같은 문장이 여럿일 때(스테이지 효과 설명)
+     * 아랫줄로 맞는 것을 고르려고 (PC판 Matcher.prefix_candidates).
+     */
+    fun prefixCandidates(text: String, limit: Int = 40): List<String> {
+        val q = Text.normalize(PHONE_FIX.fold(Text.simplify(text)) { acc, (a, b) -> acc.replace(a, b) })
+        if (q.isEmpty()) return emptyList()
+        return dict.bucket(q, q.length, 100_000, limit).map { it.first }
+    }
+
     /** text가 윗줄에서 이미 통째로 번역한 문장(fullZh)의 일부인가 (줄바꿈된 꼬리 줄). */
     fun isTailOf(text: String, fullZh: String): Boolean {
         val q = Text.normalize(Text.simplify(text))

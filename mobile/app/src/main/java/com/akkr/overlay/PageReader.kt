@@ -22,6 +22,8 @@ class PageReader(private val matcher: Matcher, private val recruit: Recruit? = n
         val lines = readLines(bmp, covered)
         val blocks = mergeLines(lines, bmp.width, matcher)
         val items = mutableListOf<Item>()
+        // 앞부분만 보고 고른 문장(prefix)인 상자: 상자 번호 → 그 상자의 원문 줄들 (첫 줄 + 꼬리 줄)
+        val prefixRoots = HashMap<Int, MutableList<String>>()
         for (blk in blocks) {
             val hit = matcher.lookup(blk.text)
             val (bgc, fg) = Frames.colors(bmp, blk.box)
@@ -38,6 +40,7 @@ class PageReader(private val matcher: Matcher, private val recruit: Recruit? = n
                 hit != null && above.ko.isNotEmpty() && Text.normalize(above.zh).contains(Text.normalize(hit.zh)))
             if (hit != null) Log.v(TAG, "번역(${hit.how}): ${blk.text} → ${hit.ko.take(30)}")
             if (hit != null && !endOfAbove) {
+                if (hit.how == "prefix" || hit.how == "fuzzy_prefix") prefixRoots[items.size] = mutableListOf(blk.text)
                 items += Item(stretched(blk.box, blk.text, hit), hit.ko, hit.zh, blk.lineH, bgc, fg)
                 continue
             }
@@ -45,11 +48,37 @@ class PageReader(private val matcher: Matcher, private val recruit: Recruit? = n
             if (above != null && owner >= 0 && !above.tail) {
                 // 문단째 번역한 윗줄 상자를 꼬리 줄까지 넓힌다: 번역문이 첫 줄 칸에 작게 몰리지 않고 문단 자리에 원래 크기로 들어감
                 items[owner] = above.copy(box = RectF(above.box).apply { union(blk.box) })
+                prefixRoots[owner]?.add(blk.text)
             } else if (above != null) items += Item(RectF(blk.box), "", above.zh, blk.lineH, bgc, fg, tail = true)
+            else if (hit == null && switchPrefix(items, prefixRoots, blk)) continue
             else Log.d(TAG, "번역 없음: ${blk.text}")
         }
         recruitPanel(lines)?.let { items += it }
         return items
+    }
+
+    /**
+     * 윗줄이 앞부분만 보고 고른 문장인데 이 줄이 그 문장의 꼬리가 아니면, 앞부분이 같은 다른 문장을 찾아 바꾼다 (PC판 _switch_prefix).
+     * 스테이지 효과 설명은 '<心连心>让敌人通过稳固锁链来获取关卡得分；' 뒤가 스테이지마다 달라서 첫 줄만으로는 엉뚱한 문장을 골랐다.
+     * 이 줄과 지금까지의 꼬리 줄이 모두 들어맞는 후보가 있으면 윗줄 상자의 번역을 바꾸고 이 줄까지 넓힌다.
+     */
+    private fun switchPrefix(items: MutableList<Item>, roots: MutableMap<Int, MutableList<String>>, blk: Block): Boolean {
+        for ((i, texts) in roots) {
+            val u = items[i]
+            val gap = blk.box.top - u.box.bottom
+            if (gap < -blk.lineH * 0.5f || gap >= blk.lineH * 1.5f || u.box.left - blk.lineH * 2f > blk.box.right || blk.box.left > u.box.right) continue
+            val now = Text.normalize(u.zh)
+            for (key in matcher.prefixCandidates(texts[0])) {
+                if (key == now || !matcher.isTailOf(blk.text, key)) continue
+                if (!texts.drop(1).all { matcher.isTailOf(it, key) }) continue
+                val hit = matcher.lookup(key) ?: continue
+                items[i] = u.copy(ko = hit.ko, zh = hit.zh, box = RectF(u.box).apply { union(blk.box) })
+                texts += blk.text
+                Log.d(TAG, "앞부분이 같은 문장 바꿈: ${hit.zh.take(16)}")
+                return true
+            }
+        }
+        return false
     }
 
     /** 공개모집 태그 고르기 창('招募时限'이 보이고 태그가 3개 이상)이면 4★ 이상 확정 조합 패널. */
