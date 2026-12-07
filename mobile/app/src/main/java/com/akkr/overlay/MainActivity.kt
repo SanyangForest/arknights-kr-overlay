@@ -5,6 +5,9 @@ import android.app.Activity
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
@@ -13,8 +16,11 @@ import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
 import kotlin.concurrent.thread
 
@@ -29,12 +35,25 @@ class MainActivity : Activity() {
     companion object {
         /** 새 앱 알림을 눌러 열었을 때: 바로 업데이트 */
         const val EXTRA_UPDATE = "update"
+
+        // 화면 색: 게임 위 번역 상자처럼 어두운 바탕
+        private val BG = Color.rgb(18, 20, 25)
+        private val CARD = Color.rgb(32, 35, 43)
+        private val BANNER = Color.rgb(96, 36, 36)
+        private val TEXT = Color.rgb(236, 237, 241)
+        private val DIM = Color.rgb(152, 156, 167)
+        private val ACCENT = Color.rgb(255, 178, 56)
+        private val GOOD = Color.rgb(96, 204, 124)
+        private val BAD = Color.rgb(245, 98, 86)
     }
 
     private val a11yMode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
     private lateinit var status: TextView
     private lateinit var start: Button
-    private lateinit var toggle: Button
+    private lateinit var banner: LinearLayout
+    private lateinit var onSwitch: Switch
+    private lateinit var a11yValue: TextView
+    private lateinit var dictValue: TextView
     private lateinit var versions: TextView
     private lateinit var updateBtn: Button
     private lateinit var bar: ProgressBar
@@ -57,97 +76,194 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val pad = (16 * resources.displayMetrics.density).toInt()
-        status = TextView(this).apply { textSize = 16f; setPadding(0, 0, 0, pad) }
+        window.statusBarColor = BG
+        window.navigationBarColor = BG
+        val pad = dp(16f)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.TOP
-            setPadding(pad, pad * 2, pad, pad)
-            addView(TextView(context).apply { text = getString(R.string.app_name); textSize = 22f; setPadding(0, 0, 0, pad) })
-            addView(status)
+            setPadding(pad, dp(28f), pad, dp(24f))
         }
-        versions = TextView(this).apply { textSize = 13f }
-        updateBtn = Button(this).apply { text = "업데이트 확인"; setOnClickListener { onUpdateClick() } }
+        root.addView(text(getString(R.string.app_name), 24f, TEXT, bold = true))
+        root.addView(text("명일방주 중국 서버 한국어 번역", 13f, DIM))
+
+        // 업데이트 칸 (두 방식 공통)
+        versions = text("", 13f, DIM)
+        updateBtn = accentButton("업데이트 확인") { onUpdateClick() }
         bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100; visibility = View.GONE }
-        updStatus = TextView(this).apply { textSize = 13f; setPadding(0, 0, 0, pad) }
-        root.addView(versions)
-        root.addView(updateBtn)
-        root.addView(bar)
-        root.addView(updStatus)
-        showVersions()
-        Updater.addListener(listener)
-        fun help(text: String) = TextView(this).apply { textSize = 14f; setPadding(0, pad, 0, 0); this.text = text }
+        updStatus = text("", 13f, DIM)
+        status = text("", 13f, DIM)
 
         if (a11yMode) {
-            root.addView(Button(this).apply {
-                text = "1. 접근성에서 이 앱 켜기"
-                setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-            })
-            root.addView(Button(this).apply {
-                text = "켜기가 막혀 있으면: 제한된 설정 허용"
-                setOnClickListener {
+            // 접근성이 꺼져 있으면 맨 위에 크게 (업데이트 뒤 꺼지기도 함)
+            banner = card(BANNER).apply {
+                addView(text("접근성이 꺼져 있어요", 16f, TEXT, bold = true))
+                addView(text("접근성에서 '${getString(R.string.app_name)}'을 켜야 게임 위에 번역이 뜹니다.", 13f, TEXT))
+                addView(accentButton("접근성 설정 열기") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) })
+                addView(plainButton("켜기가 회색으로 막혀 있으면: 제한된 설정 허용") {
                     startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
-                }
+                })
+                addView(text("앱 정보 → 오른쪽 위 ⋮ → '제한된 설정 허용' 후 다시 켜세요.", 12f, TEXT))
+            }
+            root.addView(banner)
+
+            // 상태: 번역 켜기/끄기, 접근성, 사전
+            onSwitch = Switch(this).apply {
+                setOnCheckedChangeListener { _, checked -> if (checked != isOn()) { setOn(checked); refresh() } }
+            }
+            a11yValue = text("", 15f, TEXT, bold = true)
+            dictValue = text("", 15f, TEXT)
+            root.addView(card().apply {
+                addView(row("번역", onSwitch))
+                addView(row("접근성", a11yValue))
+                addView(row("사전", dictValue))
+                addView(status)
             })
-            toggle = Button(this).apply { setOnClickListener { setOn(!isOn()); refresh() } }
-            root.addView(toggle)
-            // 화면 읽기 간격: 누를 때마다 다음 값 (0.4 → 0.7 → 1 → 1.5 → 2초 → 0.4)
-            root.addView(Button(this).apply {
-                fun label() { text = "화면 읽기 간격: ${"%.1f".format(intervalMs() / 1000.0)}초 (누르면 바꿈)" }
-                label()
-                setOnClickListener {
-                    val c = ReaderService.INTERVAL_CHOICES
-                    val next = c[(c.indexOf(intervalMs()) + 1) % c.size]
-                    getSharedPreferences(ReaderService.PREFS, MODE_PRIVATE).edit().putInt(ReaderService.KEY_INTERVAL, next).apply()
-                    label()
-                }
+
+            // 설정: 글자 크기, 화면 읽기 간격
+            root.addView(card().apply {
+                addView(text("글자 크기", 15f, TEXT, bold = true))
+                addView(chips(ReaderService.TEXT_SCALE_CHOICES.sorted(), ::textScalePct, { "$it%" }) { v ->
+                    getSharedPreferences(ReaderService.PREFS, MODE_PRIVATE).edit().putInt(ReaderService.KEY_TEXT_SCALE, v).apply()
+                })
+                addView(text("새로 뜨는 번역부터 적용돼요.", 12f, DIM))
+                addView(text("화면 읽기 간격", 15f, TEXT, bold = true).apply { setPadding(0, dp(14f), 0, 0) })
+                addView(chips(ReaderService.INTERVAL_CHOICES, ::intervalMs, { seconds(it) }) { v ->
+                    getSharedPreferences(ReaderService.PREFS, MODE_PRIVATE).edit().putInt(ReaderService.KEY_INTERVAL, v).apply()
+                })
+                addView(text("길수록 게임 부담이 줄고(버벅임↓), 번역은 조금 늦게 바뀌어요.", 12f, DIM))
             })
-            root.addView(help("화면 읽기 간격이 길수록 게임 부담이 줄고(버벅임↓), 번역은 조금 늦게 바뀝니다."))
-            // 글자 크기: 누를 때마다 다음 값 (100 → 115 → 130 → 150 → 80 → 90 → 100%)
-            root.addView(Button(this).apply {
-                fun label() { text = "글자 크기: ${textScalePct()}% (누르면 바꿈)" }
-                label()
-                setOnClickListener {
-                    val c = ReaderService.TEXT_SCALE_CHOICES
-                    val next = c[(c.indexOf(textScalePct()).coerceAtLeast(0) + 1) % c.size]
-                    getSharedPreferences(ReaderService.PREFS, MODE_PRIVATE).edit().putInt(ReaderService.KEY_TEXT_SCALE, next).apply()
-                    label()
-                }
-            })
-            root.addView(help("글자 크기는 새로 뜨는 번역부터 적용됩니다.\n" +
-                "알림창을 내려 빠른 설정의 연필(편집) 버튼 → '명방 번역' 타일을 추가하면 게임 중에도 번역을 켜고 끌 수 있습니다. " +
-                "타일을 길게 누르면 이 화면이 열립니다."))
-            root.addView(help(
-                "접근성에서 '${getString(R.string.app_name)}'을 켜 두면, 명일방주를 켤 때마다 번역 상자가 뜹니다.\n" +
-                    "켜기 버튼이 회색으로 막혀 있으면: 위의 '제한된 설정 허용' → 오른쪽 위 ⋮ → '제한된 설정 허용' 후 다시 켜세요.\n" +
-                    "번역 상자는 불투명하지만 터치는 그대로 게임으로 넘어갑니다.",
-            ))
         } else {
-            root.addView(Button(this).apply { text = "1. 다른 앱 위에 표시 허용"; setOnClickListener { openOverlaySettings() } })
-            start = Button(this).apply { text = "2. 번역 시작"; isEnabled = false; setOnClickListener { requestCapture() } }
-            root.addView(start)
-            root.addView(Button(this).apply {
-                text = "번역 중지"
-                setOnClickListener {
+            start = accentButton("2. 번역 시작") { requestCapture() }.apply { isEnabled = false }
+            root.addView(card().apply {
+                addView(status)
+                addView(plainButton("1. 다른 앱 위에 표시 허용") { openOverlaySettings() })
+                addView(start)
+                addView(plainButton("번역 중지") {
                     startService(Intent(this@MainActivity, OverlayService::class.java).setAction(OverlayService.ACTION_STOP))
                     refresh()
-                }
-            })
-            root.addView(help(
-                "화면 녹화를 허용할 때 '전체 화면'을 고르세요.\n" +
+                })
+                addView(text("화면 녹화를 허용할 때 '전체 화면'을 고르세요.\n" +
                     "번역 상자 아래 글자가 바뀌면 그 상자가 사라지고, 화면이 멈추면 새로 번역합니다.\n" +
-                    "알림을 누르면 번역이 멈춥니다.",
-            ))
+                    "알림을 누르면 번역이 멈춥니다.", 12f, DIM))
+            })
             if (Build.VERSION.SDK_INT >= 33 &&
                 checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
             ) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2)
         }
-        setContentView(root)
+
+        root.addView(card().apply {
+            addView(text("업데이트", 15f, TEXT, bold = true))
+            addView(versions)
+            addView(updateBtn)
+            addView(bar)
+            addView(updStatus)
+        })
+        if (a11yMode) {
+            root.addView(card().apply {
+                addView(text("도움말", 15f, TEXT, bold = true))
+                addView(text(
+                    "• 알림창 빠른 설정의 연필(편집) 버튼 → '명방 번역' 타일을 추가하면 게임 중에도 번역을 켜고 끌 수 있어요. " +
+                        "타일을 길게 누르면 이 화면이 열려요.\n" +
+                        "• 접근성을 켜 두면 명일방주를 켤 때마다 번역이 떠요.\n" +
+                        "• 번역 상자는 불투명하지만 터치는 그대로 게임으로 넘어가요.", 13f, DIM))
+            })
+        }
+        showVersions()
+        Updater.addListener(listener)
+        setContentView(ScrollView(this).apply { setBackgroundColor(BG); addView(root) })
 
         // 사전 준비 (처음 한 번: 사전을 받거나 APK 안의 것을 복사) → 업데이트 확인
         status.text = "사전 준비 중…"
         runCheck(manual = intent?.getBooleanExtra(EXTRA_UPDATE, false) == true)
     }
+
+    private fun dp(v: Float) = (v * resources.displayMetrics.density).toInt()
+
+    private fun round(color: Int, radius: Float, stroke: Int = 0) = GradientDrawable().apply {
+        setColor(color)
+        cornerRadius = dp(radius).toFloat()
+        if (stroke != 0) setStroke(dp(1f), stroke)
+    }
+
+    private fun text(s: CharSequence, size: Float, color: Int, bold: Boolean = false) = TextView(this).apply {
+        text = s
+        textSize = size
+        setTextColor(color)
+        if (bold) typeface = Typeface.DEFAULT_BOLD
+        setPadding(0, dp(3f), 0, dp(3f))
+    }
+
+    /** 둥근 어두운 칸 (카드) */
+    private fun card(color: Int = CARD) = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(16f), dp(12f), dp(16f), dp(12f))
+        background = round(color, 14f)
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+        ).apply { topMargin = dp(12f) }
+    }
+
+    /** 왼쪽 이름, 오른쪽 값 한 줄 */
+    private fun row(label: String, value: View) = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(0, dp(4f), 0, dp(4f))
+        addView(text(label, 15f, DIM), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        addView(value)
+    }
+
+    private fun accentButton(label: String, onClick: () -> Unit) = Button(this).apply {
+        text = label
+        isAllCaps = false
+        setTextColor(Color.rgb(30, 24, 12))
+        typeface = Typeface.DEFAULT_BOLD
+        background = round(ACCENT, 10f)
+        setOnClickListener { onClick() }
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+        ).apply { topMargin = dp(8f) }
+    }
+
+    private fun plainButton(label: String, onClick: () -> Unit) = Button(this).apply {
+        text = label
+        isAllCaps = false
+        setTextColor(TEXT)
+        background = round(Color.TRANSPARENT, 10f, Color.argb(90, 255, 255, 255))
+        setOnClickListener { onClick() }
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+        ).apply { topMargin = dp(8f) }
+    }
+
+    /** 고르는 버튼 줄: 지금 값은 강조색. 누르면 onPick 후 줄을 다시 칠함 */
+    private fun chips(values: List<Int>, current: () -> Int, label: (Int) -> String, onPick: (Int) -> Unit): View {
+        val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(6f), 0, dp(4f)) }
+        val views = values.map { v ->
+            TextView(this).apply {
+                text = label(v)
+                textSize = 14f
+                gravity = Gravity.CENTER
+                setPadding(dp(12f), dp(7f), dp(12f), dp(7f))
+                line.addView(this, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { rightMargin = dp(6f) })
+            }
+        }
+        fun paint() {
+            val cur = current()
+            views.forEachIndexed { i, tv ->
+                val on = values[i] == cur
+                tv.setTextColor(if (on) Color.rgb(30, 24, 12) else TEXT)
+                tv.typeface = if (on) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                tv.background = if (on) round(ACCENT, 18f) else round(Color.TRANSPARENT, 18f, Color.argb(90, 255, 255, 255))
+            }
+        }
+        views.forEachIndexed { i, tv -> tv.setOnClickListener { onPick(values[i]); paint() } }
+        paint()
+        return HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(line) }
+    }
+
+    private fun seconds(ms: Int) = if (ms % 1000 == 0) "${ms / 1000}초" else "%.1f초".format(ms / 1000.0)
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -162,14 +278,17 @@ class MainActivity : Activity() {
     /** 사전을 열어 문장 수·판 번호를 읽는다 (백그라운드 스레드). */
     private fun openDict(): Boolean {
         val r = runCatching {
-            DictStore.open(this) { msg -> runOnUiThread { status.text = msg } }.let { d ->
+            DictStore.open(this) { msg -> runOnUiThread { status.visibility = View.VISIBLE; status.text = msg } }.let { d ->
                 try { Triple(d.count(), d.meta("dict_version"), d.meta("built")) } finally { d.close() }
             }
         }
         runOnUiThread {
             dictReady = r.isSuccess
             r.onSuccess { (n, v, b) -> entries = n; dictVer = v; dictBuilt = b }
-            r.onFailure { status.text = "사전을 준비하지 못했습니다: ${it.message}\n'업데이트 확인'을 눌러 다시 시도하세요." }
+            r.onFailure {
+                status.visibility = View.VISIBLE
+                status.text = "사전을 준비하지 못했습니다: ${it.message}\n'업데이트 확인'을 눌러 다시 시도하세요."
+            }
             bar.visibility = View.GONE
             showVersions()
             refresh()
@@ -280,17 +399,19 @@ class MainActivity : Activity() {
     }
 
     private fun refresh() {
-        if (!::status.isInitialized || !dictReady) return
+        if (!::status.isInitialized) return
         if (a11yMode) {
             val a11y = a11yEnabled()
-            status.text = buildString {
-                append("사전: ${"%,d".format(entries ?: 0)}문장\n")
-                append("접근성: ${if (a11y) "켜짐" else "꺼짐 (켜야 번역됨)"}\n")
-                append("번역: ${if (isOn()) "켬" else "끔"}")
-            }
-            toggle.text = if (isOn()) "번역 끄기" else "번역 켜기"
+            banner.visibility = if (a11y) View.GONE else View.VISIBLE
+            a11yValue.text = if (a11y) "● 켜짐" else "● 꺼짐"
+            a11yValue.setTextColor(if (a11y) GOOD else BAD)
+            onSwitch.isChecked = isOn()
+            if (!dictReady) return
+            dictValue.text = "${"%,d".format(entries ?: 0)}문장"
+            status.visibility = View.GONE
             return
         }
+        if (!dictReady) return
         val overlayOk = Settings.canDrawOverlays(this)
         status.text = buildString {
             append("사전: ${"%,d".format(entries ?: 0)}문장\n")
