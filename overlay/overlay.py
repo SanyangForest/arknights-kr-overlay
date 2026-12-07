@@ -661,12 +661,20 @@ class Worker(threading.Thread):
             if i in done:
                 continue
             hit = self.matcher.lookup(m["text"], screen, edge_of(box, w))
+            if hit and hit[0] == "number" and len(m["text"].strip()) <= 4 and any(
+                    -m["line_h"] * 0.5 <= box[1] - it["box"][3] < m["line_h"] * 1.5 and it["box"][0] <= box[2]
+                    and box[0] <= it["box"][2] and self.matcher.is_tail_of(m["text"], it.get("full_zh", ""))
+                    for it in items):
+                # 윗줄 문장의 끝이 줄바꿈된 것 ('…最多可携带干员1' + '1人'): 숫자 문구('1명')로 따로 번역하지 않고 꼬리로
+                hit = None
             if not hit:
                 # 윗줄에서 문장 전체를 이미 번역했으면 줄바꿈된 꼬리는 원문만 가린다
                 # (꼬리 줄도 원래 문장을 이어받아, 그 아래 세 번째 줄도 꼬리로 알아본다)
                 above = next((it for it in items if -m["line_h"] * 0.5 <= box[1] - it["box"][3] < m["line_h"] * 1.5
                               and it["box"][0] <= box[2] and box[0] <= it["box"][2]
                               and self.matcher.is_tail_of(m["text"], it["full_zh"])), None)
+                if above is None:
+                    above = self._switch_prefix(items, m, box)
                 key = None if above else self.vocab.guess(screen, m["text"])
                 if above:
                     root_i = above.get("root_i", items.index(above))
@@ -719,6 +727,35 @@ class Worker(threading.Thread):
                           "line_h": max(20, int(h * 0.03)), "vertical": False, "zh": "", "full_zh": "", "ko": title,
                           "rows": [], "title": title, "screen": (w, h), "avail": (w - 20, h), "bg": (18, 20, 26), "fg": None})
         return items, lines
+
+    def _switch_prefix(self, items, m, box):
+        """윗줄이 앞부분만 보고 고른 문장(prefix)인데 이 줄이 그 문장의 꼬리가 아니면, 앞부분이 같은 다른 문장을 찾아 바꾼다.
+
+        스테이지 효과 설명은 '<心连心>让敌人通过稳固锁链来获取关卡得分；' 뒤가 스테이지마다 달라서, 첫 줄만으로는
+        엉뚱한 스테이지의 문장을 골랐다 (번역이 틀리고, 아랫줄은 그 문장의 꼬리가 아니라 번역 없이 남음).
+        이 줄과 지금까지의 꼬리 줄이 모두 들어맞는 후보가 있으면 윗줄 번역을 그 문장으로 바꾸고, 이 줄의 윗줄을 돌려준다.
+        """
+        near = [it for it in items if -m["line_h"] * 0.5 <= box[1] - it["box"][3] < m["line_h"] * 1.5
+                and it["box"][0] <= box[2] and box[0] <= it["box"][2]]
+        for it in near:
+            root_i = it.get("root_i", items.index(it))
+            root = items[root_i]
+            if root["how"] not in ("prefix", "fuzzy_prefix"):
+                continue
+            tails = [t for t in items if t.get("root_i") == root_i]
+            for zh, _ in self.matcher.prefix_candidates(root["zh"]):
+                if zh == root["full_zh"] or not self.matcher.is_tail_of(m["text"], zh):
+                    continue
+                if not all(self.matcher.is_tail_of(t["zh"], zh) for t in tails):
+                    continue
+                hit = self.matcher.lookup(zh)
+                if not hit:
+                    continue
+                root["ko"], root["full_zh"] = hit[2], zh
+                for t in tails:
+                    t["full_zh"] = zh
+                return it
+        return None
 
     def story_items(self, lines, boxes, w, h, arr, items):
         """스토리 대사·화자 이름을 대본에서 찾아 번역 상자로 넣는다. 처리한 줄 번호들을 돌려준다.

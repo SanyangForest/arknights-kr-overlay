@@ -629,6 +629,18 @@ class Matcher:
 
     # ------------------------------------------------------------ 찾기
 
+    def prefix_candidates(self, text, limit=40):
+        """text로 시작하는 사전 문장들 [(원문, 번역)]. 앞부분이 같은 문장이 여럿일 때(스테이지 효과 설명) 아랫줄로 고르려고."""
+        q = normalize(text)
+        if not q:
+            return []
+        i = bisect.bisect_left(self.keys, q)
+        out = []
+        while i < len(self.keys) and self.keys[i].startswith(q) and len(out) < limit:
+            out.append(self.table[self.keys[i]])
+            i += 1
+        return out
+
     @staticmethod
     def _prefix(keys, q):
         i = bisect.bisect_left(keys, q)
