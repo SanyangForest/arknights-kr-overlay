@@ -13,11 +13,14 @@
 
 import json
 import tkinter as tk
+from tkinter import ttk
 
 import paths
 
 INTERVALS = (0.2, 0.4, 0.7, 1.0, 1.5)
 FONT = ("Malgun Gothic", 10)
+# 색: 폰 앱 화면·번역 상자처럼 어두운 바탕
+BG, PANEL, TEXT, DIM, ACCENT, OK = "#121419", "#20232b", "#ecedf1", "#989ca7", "#ffb238", "#60cc7c"
 
 
 def load():
@@ -41,7 +44,14 @@ def open_window(title, on_close=None):
     root.title(f"{title} 설정")
     root.attributes("-topmost", True)
     root.resizable(False, False)
+    root.configure(bg=BG)
     root.option_add("*Font", FONT)
+    root.option_add("*Background", BG)
+    root.option_add("*Foreground", TEXT)
+    root.option_add("*activeBackground", PANEL)
+    root.option_add("*activeForeground", TEXT)
+    root.option_add("*selectColor", PANEL)
+    root.option_add("*highlightThickness", 0)
 
     v_scale = tk.IntVar(value=int(round(float(s.get("text_scale", 1.0)) * 100)))
     v_interval = tk.DoubleVar(value=float(s.get("capture_interval", 0.2)))
@@ -55,15 +65,31 @@ def open_window(title, on_close=None):
 
     def label(text, note=None):
         nonlocal row
-        tk.Label(root, text=text, anchor="w").grid(row=row, column=0, sticky="w", padx=12, pady=(10, 0))
+        tk.Label(root, text=text, anchor="w", font=(FONT[0], 10, "bold")).grid(row=row, column=0, sticky="w", padx=12,
+                                                                               pady=(12, 0))
         if note:
-            tk.Label(root, text=note, fg="#666", anchor="w", font=(FONT[0], 9)).grid(row=row + 1, column=0, columnspan=2,
-                                                                                    sticky="w", padx=12)
+            tk.Label(root, text=note, fg=DIM, anchor="w", font=(FONT[0], 9)).grid(row=row + 1, column=0, columnspan=2,
+                                                                                 sticky="w", padx=12)
         row += 2
 
     label("글자 크기 (%)", "방송 화면에서 작아 보이면 키우세요. 100 = 원문 중국어와 같은 높이")
-    tk.Scale(root, from_=70, to=160, resolution=5, orient="horizontal", length=280, variable=v_scale) \
-        .grid(row=row, column=0, columnspan=2, sticky="w", padx=12)
+    # 어두운 화면에서 손잡이가 보이게 ttk(clam) 막대 + 옆에 지금 값
+    style = ttk.Style(root)
+    style.theme_use("clam")
+    style.configure("Dark.Horizontal.TScale", background=ACCENT, troughcolor=PANEL, bordercolor=BG,
+                    lightcolor=ACCENT, darkcolor=ACCENT)
+    scale_row = tk.Frame(root)
+    scale_row.grid(row=row, column=0, columnspan=2, sticky="w", padx=12, pady=(4, 0))
+    scale_text = tk.Label(scale_row, text=f"{v_scale.get()}%", width=5, anchor="w", font=(FONT[0], 10, "bold"), fg=ACCENT)
+
+    def on_scale(value):
+        v = int(round(float(value) / 5) * 5)  # 5% 단위
+        v_scale.set(v)
+        scale_text.config(text=f"{v}%")
+
+    ttk.Scale(scale_row, from_=70, to=160, orient="horizontal", length=260, variable=v_scale, command=on_scale,
+              style="Dark.Horizontal.TScale").pack(side="left")
+    scale_text.pack(side="left", padx=(10, 0))
     row += 1
 
     label("화면 읽기 간격", "길수록 게임 부담이 줄고(버벅임↓), 번역은 조금 늦게 바뀝니다")
@@ -77,8 +103,8 @@ def open_window(title, on_close=None):
         nonlocal row
         tk.Checkbutton(root, text=text, variable=var, anchor="w").grid(row=row, column=0, columnspan=2, sticky="w",
                                                                        padx=8, pady=(8, 0))
-        tk.Label(root, text=note, fg="#666", anchor="w", font=(FONT[0], 9)).grid(row=row + 1, column=0, columnspan=2,
-                                                                                sticky="w", padx=32)
+        tk.Label(root, text=note, fg=DIM, anchor="w", font=(FONT[0], 9)).grid(row=row + 1, column=0, columnspan=2,
+                                                                             sticky="w", padx=32)
         row += 2
 
     check("화면 기억", v_memory, "한 번 번역한 화면은 다시 볼 때 OCR을 기다리지 않고 먼저 띄웁니다")
@@ -86,7 +112,8 @@ def open_window(title, on_close=None):
     check("한국어판처럼 그리기", v_natural, "원문 글자를 지우고 그 자리에 씁니다 (끄면 배경색 상자로 덮음)")
 
     label("박사 이름", "게임 속 이름 (Dr. 뒤). 대사에 이름이 든 문장을 찾을 때 씁니다. 앱을 다시 켜면 반영")
-    tk.Entry(root, textvariable=v_nick, width=24).grid(row=row, column=0, columnspan=2, sticky="w", padx=12)
+    tk.Entry(root, textvariable=v_nick, width=24, bg=PANEL, insertbackground=TEXT, relief="flat") \
+        .grid(row=row, column=0, columnspan=2, sticky="w", padx=12, ipady=3)
     row += 1
 
     def do_save():
@@ -102,9 +129,10 @@ def open_window(title, on_close=None):
 
     buttons = tk.Frame(root)
     buttons.grid(row=row, column=0, columnspan=2, sticky="e", padx=12, pady=12)
-    tk.Label(buttons, textvariable=status, fg="#2a7").pack(side="left", padx=(0, 12))
-    tk.Button(buttons, text="저장", width=8, command=do_save).pack(side="left", padx=4)
-    tk.Button(buttons, text="닫기", width=8, command=close).pack(side="left")
+    tk.Label(buttons, textvariable=status, fg=OK).pack(side="left", padx=(0, 12))
+    tk.Button(buttons, text="저장", width=8, command=do_save, bg=ACCENT, fg="#1e180c", activebackground=ACCENT,
+              relief="flat", font=(FONT[0], 10, "bold")).pack(side="left", padx=4, ipady=2)
+    tk.Button(buttons, text="닫기", width=8, command=close, bg=PANEL, relief="flat").pack(side="left", ipady=2)
     root.protocol("WM_DELETE_WINDOW", close)
     root.mainloop()
 
