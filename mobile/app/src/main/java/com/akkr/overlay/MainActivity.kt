@@ -16,7 +16,6 @@ import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
-import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
@@ -243,10 +242,12 @@ class MainActivity : Activity() {
                 text = label(v)
                 textSize = 14f
                 gravity = Gravity.CENTER
-                setPadding(dp(12f), dp(7f), dp(12f), dp(7f))
-                line.addView(this, LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT,
-                ).apply { rightMargin = dp(6f) })
+                maxLines = 1
+                setPadding(0, dp(7f), 0, dp(7f))
+                // 한 줄에 똑같은 폭으로 (넘치면 오른쪽이 잘려 보였음)
+                line.addView(this, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (v != values.last()) rightMargin = dp(5f)
+                })
             }
         }
         fun paint() {
@@ -260,7 +261,7 @@ class MainActivity : Activity() {
         }
         views.forEachIndexed { i, tv -> tv.setOnClickListener { onPick(values[i]); paint() } }
         paint()
-        return HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(line) }
+        return line
     }
 
     private fun seconds(ms: Int) = if (ms % 1000 == 0) "${ms / 1000}초" else "%.1f초".format(ms / 1000.0)
