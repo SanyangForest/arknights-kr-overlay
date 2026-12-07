@@ -2,14 +2,14 @@
   "format": 1,
   "repo": "SanyangForest/arknights-kr-overlay",
   "dict": {
-    "version": "202612032129",
-    "built": "2026-12-03 21:29",
+    "version": "202612072208",
+    "built": "2026-12-07 22:08",
     "entries": 563534,
     "full": {
-      "url": "https://github.com/SanyangForest/arknights-kr-overlay/releases/download/d202612032129/dict-202612032129.db.gz",
-      "sha256": "88af0b6b8a52bd98fced2d6e85dd02e53c52de7c6b0b93c342aa50cd18f85b64",
-      "size": 65896257,
-      "db_size": 167006208
+      "url": "https://github.com/SanyangForest/arknights-kr-overlay/releases/download/d202612072208/dict-202612072208.db.gz",
+      "sha256": "a30c5eac4bc5dd672623c5c5620a6a19d33df07ba9001225dc952443a17b13b1",
+      "size": 65898847,
+      "db_size": 167014400
     },
     "min_patch_from": "202611140007",
     "patches": [
@@ -61,15 +61,22 @@
         "url": "https://github.com/SanyangForest/arknights-kr-overlay/releases/download/d202612032129/dict-patch-202611192205-202612032129.db.gz",
         "sha256": "33fb6b3daecf81044bd72adc940774e47476abfab3df1b51124abbe1b8d97388",
         "size": 1196969
+      },
+      {
+        "from": "202612032129",
+        "to": "202612072208",
+        "url": "https://github.com/SanyangForest/arknights-kr-overlay/releases/download/d202612072208/dict-patch-202612032129-202612072208.db.gz",
+        "sha256": "e266a3620dbb27feb2258fa9320515214383e6ac6d68d9b92274be33d302c303",
+        "size": 994
       }
     ]
   },
   "apk": {
-    "versionCode": 42,
-    "versionName": "0.42",
-    "url": "https://github.com/SanyangForest/arknights-kr-overlay/releases/download/d202612032129/akkr-overlay-0.42.apk",
-    "sha256": "d7c7d3c82e9c9ebf069a7163d0db22093c4e5368d5fa74863e9a18362e6fd1b1",
-    "size": 16355110
+    "versionCode": 45,
+    "versionName": "0.45",
+    "url": "https://github.com/SanyangForest/arknights-kr-overlay/releases/download/d202612072208/akkr-overlay-0.45.apk",
+    "sha256": "76a195a24dd78004c9bf4a6c57ada4eb962f7f6af31153fbd93c9a0fd2f33b64",
+    "size": 16356038
   },
   "pc": {
     "version": "202612032129",
