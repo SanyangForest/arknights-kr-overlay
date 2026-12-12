@@ -11,64 +11,8 @@
       "size": 66569934,
       "db_size": 169074688
     },
-    "min_patch_from": "202611140007",
+    "min_patch_from": "202612072208",
     "patches": [
-      {
-        "from": "202611140007",
-        "to": "202611142306",
-        "url": "https://github.com/SanyangForest/arknights-kr-overlay/releases/download/d202611142306/dict-patch-202611140007-202611142306.db.gz",
-        "sha256": "234977e44ba485326cf8c9db794ee8ed58ac31ceaac6a5cecefb46f90b645ede",
-        "size": 5161
-      },
-      {
-        "from": "202611142306",
-        "to": "202611150203",
-        "url": "https://github.com/SanyangForest/arknights-kr-overlay/releases/download/d202611150203/dict-patch-202611142306-202611150203.db.gz",
-        "sha256": "89c76279d6a02a03e45755fe7f27440737765acc8eefc7616826468f91027a8d",
-        "size": 15478
-      },
-      {
-        "from": "202611150203",
-        "to": "202611162117",
-        "url": "https://github.com/SanyangForest/arknights-kr-overlay/releases/download/d202611162117/dict-patch-202611150203-202611162117.db.gz",
-        "sha256": "e4780e6ff67c89a59a01cdc671b274a06cfc2d3856952f1b80b9649b16b951e6",
-        "size": 1309
-      },
-      {
-        "from": "202611162117",
-        "to": "202611172019",
-        "url": "https://github.com/SanyangForest/arknights-kr-overlay/releases/download/d202611172019/dict-patch-202611162117-202611172019.db.gz",
-        "sha256": "683d0ca5ae2fcf022eb3954b51d0f1cfb55b024f5b2b7b6ec3a4ed86e3bef909",
-        "size": 866
-      },
-      {
-        "from": "202611172019",
-        "to": "202611172150",
-        "url": "https://github.com/SanyangForest/arknights-kr-overlay/releases/download/d202611172150/dict-patch-202611172019-202611172150.db.gz",
-        "sha256": "a13a27342d5246547c895f9bcebe8cc8e066a7874c00038eb67c0cd9d8e19bd1",
-        "size": 16279
-      },
-      {
-        "from": "202611172150",
-        "to": "202611192205",
-        "url": "https://github.com/SanyangForest/arknights-kr-overlay/releases/download/d202611192205/dict-patch-202611172150-202611192205.db.gz",
-        "sha256": "f72057453557e338ae9dfed1b66c06446f7dc758a245effc1bf5fc9e128e9aed",
-        "size": 838
-      },
-      {
-        "from": "202611192205",
-        "to": "202612032129",
-        "url": "https://github.com/SanyangForest/arknights-kr-overlay/releases/download/d202612032129/dict-patch-202611192205-202612032129.db.gz",
-        "sha256": "33fb6b3daecf81044bd72adc940774e47476abfab3df1b51124abbe1b8d97388",
-        "size": 1196969
-      },
-      {
-        "from": "202612032129",
-        "to": "202612072208",
-        "url": "https://github.com/SanyangForest/arknights-kr-overlay/releases/download/d202612072208/dict-patch-202612032129-202612072208.db.gz",
-        "sha256": "e266a3620dbb27feb2258fa9320515214383e6ac6d68d9b92274be33d302c303",
-        "size": 994
-      },
       {
         "from": "202612072208",
         "to": "202612122340",
@@ -79,10 +23,10 @@
     ]
   },
   "apk": {
-    "versionCode": 46,
-    "versionName": "0.46",
-    "url": "https://github.com/SanyangForest/arknights-kr-overlay/releases/download/d202612122340/akkr-overlay-0.46.apk",
-    "sha256": "02571700209390bb1fb61937cc258ab65abcae931ce563fcfe9a592667ba1187",
+    "versionCode": 47,
+    "versionName": "0.47",
+    "url": "https://github.com/SanyangForest/arknights-kr-overlay/releases/download/app-0.47/akkr-overlay-0.47.apk",
+    "sha256": "aa5e31ed8f5f9a07bdc5ee8242076da6acc99df82a840b8684cfad7bc0e9585d",
     "size": 16388850
   },
   "pc": {
@@ -90,28 +34,14 @@
     "built": "2026-12-12 23:41",
     "entries": 527446,
     "full": {
-      "url": "https://github.com/SanyangForest/arknights-kr-overlay/releases/download/d202611161856/pc-202611161856.db.gz",
-      "sha256": "ae925add24f681eb0efc9102a115c361d3218e0fb5f7afacd3545ed259825c2c",
-      "size": 101515574,
-      "version": "202611161856",
-      "db_size": 330371072
+      "url": "https://github.com/SanyangForest/arknights-kr-overlay/releases/download/app-0.47/pc-202612122340.db.gz",
+      "sha256": "cf28b45d8dee573ea8a0a4f21b17a9b52f086e4feb740ac74bfa2666e5979dfb",
+      "size": 102644766,
+      "version": "202612122340",
+      "db_size": 334176256
     },
-    "min_patch_from": "202611161856",
+    "min_patch_from": "202612032129",
     "patches": [
-      {
-        "from": "202611161856",
-        "to": "202611162117",
-        "url": "https://github.com/SanyangForest/arknights-kr-overlay/releases/download/d202611162117/pc-patch-202611161856-202611162117.db.gz",
-        "sha256": "29f7b6cde9efdd052d27b1a3d5b0c5e289606d466d8323c05b420d80424cbc1e",
-        "size": 941
-      },
-      {
-        "from": "202611162117",
-        "to": "202612032129",
-        "url": "https://github.com/SanyangForest/arknights-kr-overlay/releases/download/d202612032129/pc-patch-202611162117-202612032129.db.gz",
-        "sha256": "ab186921cfdae7e48315c3ab07890884eb69f0b243d33aacaa2dae2ce306e786",
-        "size": 43101265
-      },
       {
         "from": "202612032129",
         "to": "202612122340",
@@ -122,10 +52,10 @@
     ]
   },
   "pc_app": {
-    "version": "0.1",
-    "url": "https://github.com/SanyangForest/arknights-kr-overlay/releases/download/d202611161856/ak-kr-overlay-pc-0.1.zip",
-    "sha256": "8140b306a1449704cb75bb77d22b0431294c2ae0b1fcd51e6a22b2e9284377d5",
-    "size": 238888882,
-    "page": "https://github.com/SanyangForest/arknights-kr-overlay/releases/tag/d202611161856"
+    "version": "0.2",
+    "url": "https://github.com/SanyangForest/arknights-kr-overlay/releases/download/app-0.47/ak-kr-overlay-pc-0.2.zip",
+    "sha256": "072cbea2f168d27b2e46e7026df351032d917a6b49c5fb3ec5af31e2d7146d59",
+    "size": 240131867,
+    "page": "https://github.com/SanyangForest/arknights-kr-overlay/releases/tag/app-0.47"
   }
 }
