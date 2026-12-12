@@ -28,6 +28,12 @@ def to_box(item):
             "lh": max(1.0, min(lh, y1 - y0)), "vertical": vertical}
 
 
+def digits_touch(a, b):
+    """a 끝과 b 앞이 둘 다 숫자인가 (이으면 '108' + '1.2倍' → '1081.2倍'처럼 다른 수가 됨)."""
+    a, b = a.strip(), b.strip()
+    return a[-1:].isdigit() and b[:1].isdigit()
+
+
 def _join_same_line(boxes, can_continue):
     """OCR이 한 줄을 둘로 쪼갠 경우 (예: '新朋友、' + '老对头……') 이어 붙인다.
 
@@ -44,6 +50,9 @@ def _join_same_line(boxes, can_continue):
             # 숫자만 있는 조각(알림 개수 '39')을 옆 문구('5天')에 붙이면 '395天'처럼 숫자가 바뀜
             if not HAN.search(m["text"]) or m.get("vertical") or b.get("vertical"):
                 continue
+            # 숫자와 숫자가 맞닿으면 두 수가 한 수로 붙음: 사전 문장의 정확한 앞부분일 때만
+            if digits_touch(m["text"], b["text"]) and not can_continue(m["text"] + b["text"], False):
+                continue
             overlap = min(m["y1"], b["y1"]) - max(m["y0"], b["y0"])
             gap = b["x0"] - m["x1"]
             # OCR 상자는 옆 상자와 글자 반 개 정도 겹치기도 함
@@ -58,7 +67,7 @@ def _join_same_line(boxes, can_continue):
     return out
 
 
-def merge_lines(items, screen_w, can_continue=None, is_entry=None, known=None):
+def merge_lines(items, screen_w, can_continue=None, is_entry=None, known=None, is_noise=None):
     """줄바꿈된 같은 문장을 하나로 합친다.
 
     합치는 조건: 바로 아래 줄이고 (OCR 상자가 살짝 겹치는 것도 허용), 왼쪽 정렬과 글자 높이가 비슷하며,
@@ -70,17 +79,28 @@ def merge_lines(items, screen_w, can_continue=None, is_entry=None, known=None):
     (배너의 '寻访现已开放' / '特定干员出率上升').
     known이 있으면, 합친 문장을 사전에서 못 찾을 때 원래 줄들로 되돌린다
     (스탯 표의 '生命上限 1888' 아래 '攻击'처럼 이어 붙이면 둘 다 번역을 못 하는 경우).
+    is_noise: 아이콘+숫자 잡음 줄('区835') 판정. 없으면 사전 쪽(can_continue가 있을 때) matcher의 것을 쓴다.
     """
+    if is_noise is None and can_continue is not None:
+        from matcher import Matcher
+        is_noise = Matcher.is_noise
     boxes = _join_same_line([to_box(i) for i in items], can_continue)
     boxes.sort(key=lambda b: (b["y0"], b["x0"]))
     merged = []
     for b in boxes:
         lh = b["lh"]
         cy = (b["y0"] + b["y1"]) / 2
+        # 아이콘+숫자 잡음 줄은 위아래 어느 쪽으로도 잇지 않는다 (번역할 글이 아님)
+        b_noise = bool(is_noise and is_noise(b["text"]))
         for m in merged:
             # 세로쓰기 글자(홈의 '干/员')는 그 자체로 완결: 아래 머리글('招募')과 이어 '干员招募'로 만들지 않음.
-            # 한자가 없는 아랫줄(배너 아래 개수 'x1')도 잇지 않음
-            if m.get("vertical") or b.get("vertical") or not HAN.search(b["text"]):
+            # 한자가 없는 줄은 위아래 어느 쪽이든 잇지 않음 (배너 아래 개수 'x1', 이벤트 상점의 개수 '108' 아래
+            # '1.2倍声望&龙门币'를 이어 '1081.2배'가 나왔음)
+            if (m.get("vertical") or b.get("vertical") or not HAN.search(b["text"]) or not HAN.search(m["text"])
+                    or b_noise or m.get("noise")):
+                continue
+            # 숫자와 숫자가 맞닿는 합침은 이은 문장이 사전 문장의 '정확한' 앞부분일 때만
+            if digits_touch(m["text"], b["text"]) and not (can_continue and can_continue(m["text"] + b["text"], False)):
                 continue
             last_w = m["last_x1"] - m["x0"]
             last_lh = m["last_lh"]
@@ -127,7 +147,8 @@ def merge_lines(items, screen_w, can_continue=None, is_entry=None, known=None):
                 break
         else:
             merged.append({**b, "last_y0": b["y0"], "last_x1": b["x1"], "last_cy": cy, "last_lh": lh,
-                           "last_cx": (b["x0"] + b["x1"]) / 2, "line_h": lh, "lhs": [lh], "n_lines": 1, "parts": [b]})
+                           "last_cx": (b["x0"] + b["x1"]) / 2, "line_h": lh, "lhs": [lh], "n_lines": 1, "parts": [b],
+                           "noise": b_noise})
     if known:
         out = []
         for m in merged:

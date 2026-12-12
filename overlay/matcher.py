@@ -18,19 +18,23 @@ OCR은 글자를 가끔 틀리고, 대사는 한 글자씩 나오는 도중에 �
 
 import bisect
 import csv
+from array import array
 import io
 import datetime
 import json
 import re
+from collections import Counter
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 from rapidfuzz import fuzz, process
+from rapidfuzz.distance import Levenshtein
 
 import paths
 
 HAN = re.compile(r"[一-鿿]")
 HAN_RUN = re.compile(r"[一-鿿](?:[一-鿿，、]*[一-鿿])?")
+HAN_WORD = re.compile(r"[一-鿿]+")
 # 화면에 보이지 않는 서식 태그 (<@ba.vup>, </>, <color=...> 등)
 TAG = re.compile(r"<[@$/][^<>]{0,40}>|</?color[^<>]{0,20}>|</?[ib]>|</>")
 PLACEHOLDER = re.compile(r"\{[^{}]*\}")
@@ -72,6 +76,7 @@ CONFUSE_MAP = {c: g for g in CONFUSABLE for c in g}
 # 숫자 옆에 붙은 한 글자 단위 (부분 번역에서만 사용)
 UNITS = {"秒": "초", "天": "일", "星": "성", "次": "회", "层": "층", "格": "칸", "个": "개", "名": "명",
          "级": "레벨", "点": "", "倍": "배", "张": "장", "份": "개", "回": "회", "分钟": "분", "小时": "시간"}
+UNIT_ORDER = sorted(UNITS, key=len, reverse=True)  # 긴 단위부터 (分钟을 分으로 자르지 않게)
 FUZZY_MIN_LEN = 5
 FUZZY_PREFIX_MIN_LEN = 8
 FUZZY_PREFIX_MAX_CANDS = 3000
@@ -112,14 +117,22 @@ EXPIRE = re.compile(r"(\d{4})-(\d{1,2})-(\d{2,})日后过期")
 DATE_TIME = re.compile(r"(\d{4}/\d{1,2}/\d{2})(\d{2}:\d{2})")
 # 번역 결과에서 날짜와 시각이 붙은 것 ('만료 시간 2026/11/2303:59'): OCR이 사이 공백을 빼먹음
 DATETIME_GLUED = re.compile(r"(\d{4}[/-]\d{1,2}[/-]\d{2})(\d{2}:\d{2})")
-# '+'/'-' 뒤 숫자의 '%'를 '9'로 읽은 자리 ('+259' = '+25%'). 뒤에 숫자가 이어지지 않는 9만
-PERCENT_AS_9 = re.compile(r"([+\-＋－]\d+)9(?![\d.:/])")
+# '+'/'-' 뒤 숫자의 '%'를 '9'로 읽은 자리 ('+259' = '+25%'). 뒤에 숫자가 이어지지 않는 9만.
+# 뒤에 '%'가 이미 있으면 9는 진짜 숫자 ('+29%'를 '+2%%'로 바꿔 '+2%'가 나왔음)
+PERCENT_AS_9 = re.compile(r"([+\-＋－]\d+)9(?![\d.:/%])")
+# 숫자를 #로 바꾼 틀의 숫자 자리 (사전 원문의 {변수}·숫자)
+SLOT = re.compile(r"\{[^{}]*\}|\d+(?:\.\d+)?%?")
+# 이 글자가 빠지거나 더해지면 뜻이 뒤집힘 ('是那样的' ≠ '不是那样的'): 비슷한 문장 매칭에서 아주 비슷할 때만 인정
+NEGATION = set("不没未无别")
+# 사전 쪽의 빈 번역 (한국 서버가 아직 번역하지 않은 항목). 화면에 '(( 더미 텍스트 ))'를 띄우지 않게 뺀다
+DUMMY_KO = re.compile(r"\(\(\s*더미\s*텍스트[\s\d]*\)\)")
 # 채용·헤드헌팅 결과 화면의 '직군 + 이름' (사이에 직군 아이콘이 '之'·'A' 등으로 읽힘). 한국어 직군은 공개모집 태그 표기
 CLASS_KO = {"先锋": "뱅가드", "近卫": "가드", "重装": "디펜더", "狙击": "스나이퍼", "术师": "캐스터", "医疗": "메딕",
             "辅助": "서포터", "特种": "스페셜리스트"}
 CLASS_NAME = re.compile(rf"^({'|'.join(CLASS_KO)})(之|A|Δ|△|图)?(.{{1,12}})$")
 CLASS_LOOSE = re.compile(r"^([一-鿿]{2})(之|A|Δ|△|图)?([一-鿿]{1,12})$")
-END_TIME = re.compile(r"(作战)?结[束東]时间:?(\d{4})/(\d{1,2})/(\d{2})(\d{2}):?(\d{2})(?:剩?余(\d*)天?)?\W*")
+# 라벨 뒤 쉼표·점을 같이 읽기도 함 ('作战结束时间，2026/11/2203:59': 앞부분 맞추기로 '2026/11/2203'만 남았음)
+END_TIME = re.compile(r"(作战)?结[束東]时间[:,，\-_.]?(\d{4})/(\d{1,2})/(\d{2})[.\s]?(\d{2}):?(\d{2})(?:剩?余(\d*)天?)?\W*")
 MAIL_COUNT = re.compile(r"\d+/\d+[天未]")
 # 우편 보관 기간으로 흔한 날수
 MAIL_VALIDITY = (7, 10, 14, 15, 30, 60, 90, 180, 365)
@@ -217,6 +230,47 @@ def digits(s):
     return DIGITS.findall(s)
 
 
+def percent_slots(zh):
+    """사전 원문의 숫자 자리마다 '%'로 끝나는지 (화면 숫자와 같은 순서). {atk:0%}·'4%'·'{0}%'는 참."""
+    plain = TAG.sub("", zh)
+    out = []
+    for m in SLOT.finditer(plain):
+        tok = m.group()
+        if tok == "{@nickname}":
+            continue
+        if tok.startswith("{"):
+            out.append(tok[:-1].endswith("%") or plain[m.end():m.end() + 1] in ("%", "％"))
+        else:
+            out.append(tok.endswith("%"))
+    return out
+
+
+def negation_differs(a, b):
+    """한쪽에만 있는 부정 글자(不·没·未·无·别)가 있는가 ('是那样的' ↔ '不是那样的').
+
+    홀로 끼어들거나 빠진 한 글자만 본다. 다른 글자 자리에 바뀌어 들어간 것은 OCR 오독으로 보고
+    ('法术伤害'를 '法不伤害'로 읽음), 여러 글자가 한꺼번에 빠진 것은 OCR이 덩어리를 놓친 것으로 본다
+    (긴 설명문에서 '…（优先不…' 구간이 통째로 안 읽힘).
+    """
+    ops = [op for op in Levenshtein.editops(a, b) if op.tag in ("delete", "insert")]
+    for i, op in enumerate(ops):
+        pos = op.src_pos if op.tag == "delete" else op.dest_pos
+        ch = a[pos] if op.tag == "delete" else b[pos]
+        if ch not in NEGATION:
+            continue
+        near = [o for o in ops[max(0, i - 1):i + 2] if o is not op and o.tag == op.tag
+                and abs((o.src_pos if o.tag == "delete" else o.dest_pos) - pos) == 1]
+        if not near:
+            return True
+    return False
+
+
+def same_numbers(want, got):
+    """want의 숫자가 got에 모두 있는가 (앞자리 0은 무시: 화면 '022秒' ↔ 번역 '22초')."""
+    have = Counter(d.lstrip("0") or "0" for d in digits(got))
+    return not Counter(d.lstrip("0") or "0" for d in digits(want)) - have
+
+
 BRACKETED = re.compile(r"<([^<>]*)>|\[([^\[\]]*)\]")
 
 
@@ -293,8 +347,15 @@ class Matcher:
         self.table = {}
         self.skel = {}
         self.skel_multi = set()
+        self.skel_line = {}  # 여러 줄 항목의 줄별 숫자 틀 (_add_line_entries)
         self.skipped_english = 0
+        self.skipped_dummy = 0
         for zh, ko in raw.items():
+            # 번역이 '(( 더미 텍스트 ))'인 항목: 화면에 그대로 띄우면 번역이 없느니만 못함 ('3天后刷新', '希望上限+3').
+            # 빼 두면 같은 틀의 다른 항목(번역이 있는 것)이 대신 잡힌다
+            if not ko.strip() or DUMMY_KO.fullmatch(ko.strip()):
+                self.skipped_dummy += 1
+                continue
             # 한국 서버가 영어로 둔 항목은 데이터 짝이 어긋났을 가능성이 커서 이름과 약어(HP, SP 등)만 허용
             if (ko.isascii() and re.search(r"[A-Za-z]", ko) and zh not in names
                     and not re.fullmatch(r"[A-Z]{1,4}", ko.strip())):
@@ -313,6 +374,13 @@ class Matcher:
         self._add_line_entries(raw)
         self.keys = sorted(self.table)
         self.skel_keys = sorted(self.skel)
+        self.skel_line_keys = sorted(self.skel_line)
+        # 모든 키를 이어 둔 것: 어떤 글이 다른 사전 문장 속에 그대로 들어 있는지(실제로 쓰이는 낱말인지) 볼 때 씀
+        self.key_blob = "\x00".join(self.keys)
+        self.key_starts, pos = array("I"), 0  # 키마다 key_blob 안 시작 자리 (list보다 메모리가 작음)
+        for k in self.keys:
+            self.key_starts.append(pos)
+            pos += len(k) + 1
         # 이름이 들어가는 틀 ('{0}的基础证章' = 오퍼레이터 이름의 기본 배지): 고정 글자(2자 이상 한자) → 틀
         self.name_tpl_head, self.name_tpl_tail = {}, {}
         for k in self.keys:
@@ -400,19 +468,48 @@ class Matcher:
                 self.title_del.setdefault(n[:i] + n[i + 1:], set()).add(n)
 
     def _title(self, q):
-        """한 글자만 다른 고유명사가 하나뿐이면 그것. 없거나 여럿이면 None."""
+        """한 글자만 다른 고유명사가 하나뿐이면 그것. 없거나 여럿이면 None.
+
+        q가 실제로 쓰이는 다른 낱말이면 오독으로 보지 않는다. 사전에서 q가 든 문장들의 번역에 고칠 이름의 번역이
+        대부분 없으면 q는 그 이름이 아니다:
+          바뀜: q가 들어 있는 문장 ('特定干员'은 '特定干员出率上升'(특정 오퍼레이터 확률 UP)에 있음 → 特种干员 아님.
+                '视想博物馆'은 '视想博物馆演化'(폴리비전 박물관: 진화)에만 있어 视相博物馆이 맞음)
+          빠짐(세 글자): q로 시작하는 문장 ('获得时'는 '获得时…'(획득 시 …)도 있어 获得时间인지 모름.
+                '理想城'은 '理想城:长夏狂欢季'(이상적인 도시: …)뿐이라 理想之城이 맞음)
+        """
         if not TITLE_MIN_LEN <= len(q) <= TITLE_MAX_LEN or len(HAN.findall(q)) < len(q) - 1:
             return None
-        found = set()
+        sub = set()
         if len(q) >= 4:  # 3글자 이름은 한 글자 바뀜까지 허용하면 엉뚱한 이름이 너무 많이 걸림
             for i in range(len(q)):
-                found |= self.title_sub.get(q[:i] + "?" + q[i + 1:], set())
-        found |= self.title_del.get(q, set())
-        found.discard(q)
+                sub |= self.title_sub.get(q[:i] + "?" + q[i + 1:], set())
+        dele = set(self.title_del.get(q, ()))
+        sub.discard(q)
+        dele.discard(q)
+        found = sub | dele
         if len(found) != 1:
             return None
         key = found.pop()
+        name = display(self.table[key][1])
+        if key not in dele:
+            others = self._keys_containing(q)
+        elif key not in sub and len(q) == 3:
+            others = self._bucket(self.keys, q)[:50]
+        else:
+            others = []
+        # 절반 넘게 어긋나야 다른 낱말로 본다 (대사 번역이 이름을 빼고 옮긴 문장이 한둘 섞여 있음: '史尔特尔，档案中…')
+        if sum(name not in display(self.table[k][1]) for k in others) * 2 > len(others):
+            return None
         return "title", *self.table[key], 95
+
+    def _keys_containing(self, q, limit=50):
+        """q가 그대로 들어 있는 사전 키들 (최대 limit개)."""
+        out, pos = [], self.key_blob.find(q)
+        while pos >= 0 and len(out) < limit:
+            i = bisect.bisect_right(self.key_starts, pos) - 1
+            out.append(self.keys[i])
+            pos = self.key_blob.find(q, self.key_starts[i] + len(self.keys[i]))
+        return out
 
     def _name_template(self, q):
         """'维什戴尔的基础证章' → 틀 '{0}的基础证章' + 이름 '维什戴尔'. 이름은 사전에 그대로(또는 한 글자 오독) 있어야 함."""
@@ -506,9 +603,17 @@ class Matcher:
         """라벨과 설명이 한 줄로 붙어 읽힌 것 ('获得方式)-视相博物馆：…'). 앞 라벨과 뒤 문장을 따로 번역해 잇는다."""
         for i in range(min(8, len(q) - 3), 1, -1):
             head, rest = q[:i], q[i:]
+            # 숫자 한가운데서 자르지 않는다 ('攻击力+45' + '%，…'로 잘라 %가 잡음으로 지워졌음)
+            if head[-1:].isdigit() and (rest[:1] in ("%", ".") or rest[:1].isdigit()):
+                continue
             if head in self.table and not HAN.match(rest):
                 rest = LEADING_JUNK.sub("", rest)
                 hit = self.lookup(rest, screen) if HAN.search(rest) else None
+                # 뒤 문장의 숫자가 번역에서 사라지면 쓰지 않는다 ('获得1资金'이 '획득 자금', '等级16本局信息'이 '레벨 정보 확인'으로
+                # 나왔음: 숫자를 아이콘으로 보고 뗌). 이때는 숫자를 그대로 두는 덩어리 번역으로 넘어간다
+                # 단, '%'를 '9'로 읽은 줄('攻击力+259' = +25%)은 같은 교정을 거친 숫자로 견준다 (안 하면 덩어리 번역이 +259를 그대로 냄)
+                if hit and not same_numbers(rest, hit[2]) and not same_numbers(PERCENT_AS_9.sub(r"%", rest), hit[2]):
+                    continue
                 if hit:  # 원문 칸에는 뒤 문장의 사전 원문 (줄바꿈된 꼬리 판단에 씀)
                     return "split", hit[1], f"{display(self.table[head][1])} {hit[2]}", hit[3]
         return None
@@ -537,7 +642,22 @@ class Matcher:
         if len(HAN.findall(q)) < 6:
             return False
         n = len(sq)
-        return any(fuzz.ratio(sq, sfull[i:i + n]) >= 75 for i in range(max(1, len(sfull) - n + 1)))
+        if not any(fuzz.ratio(sq, sfull[i:i + n]) >= 75 for i in range(max(1, len(sfull) - n + 1))):
+            return False
+        # 비슷하기만 해서는 안 됨: '格的干员攻击速度+1，持续30秒'은 '…干员攻击力+1%，持续30秒' 문장과 75점이 넘지만 다른 문장의 꼬리.
+        # 꼬리의 한자 덩어리는 문장에 그대로 있어야 한다. OCR 오타는 세 글자 이상 덩어리에서 한 글자까지만 봐준다
+        # ('颧外…' ↔ '额外…'). 꼬리가 아니면 overlay.py의 _switch_prefix가 앞부분이 같은 다른 문장을 다시 고른다
+        return all(Matcher._word_in(w, sfull) for w in HAN_WORD.findall(sq))
+
+    @staticmethod
+    def _word_in(word, full):
+        """word가 full에 그대로 있거나, 세 글자 이상이면 같은 길이 구간과 한 글자만 다른가."""
+        if word in full:
+            return True
+        n = len(word)
+        if n < 3:
+            return False
+        return any(sum(a != b for a, b in zip(word, full[i:i + n])) <= 1 for i in range(len(full) - n + 1))
 
     def is_entry(self, text):
         """사전에 (거의) 그대로 있는 완결된 문구인가 (줄 합치기에서 따로 완결된 두 줄을 붙이지 않으려고).
@@ -584,8 +704,16 @@ class Matcher:
                 continue
             for z, k in zip(zl, kl):
                 n = normalize(z)
-                if len(n) >= 4 and HAN.search(n) and n not in self.table:
+                if len(n) >= 4 and HAN.search(n) and n not in self.table and not DUMMY_KO.fullmatch(k.strip()):
                     self.table[n] = (z, k)
+                # 숫자 틀도 줄 단위로 따로 둔다: 첫 줄만 보이는 맹약 설명('【叙拉古】干员部署后攻击速度+59，持续49秒（受层数影响）')이
+                # 둘째 줄이 다른 여러 문장의 앞부분으로만 맞아, 어느 문장인지 몰라 번역하지 못했다.
+                # 틀이 통째로 같을 때만 쓴다 (비슷한 틀·앞부분 찾기에 넣으면 짧은 스탯 줄이 엉뚱한 줄에 잡힘)
+                if (len(n) >= 4 and "#" not in TAG.sub("", z) and (PLACEHOLDER.search(z) or NUMBER.search(z))
+                        and not DUMMY_KO.fullmatch(k.strip())):
+                    s = skeleton(z)
+                    if HAN.search(s) and s not in self.skel_line:
+                        self.skel_line[s] = (z, k)
 
     # ------------------------------------------------------------ 줄 합치기 판단
 
@@ -607,10 +735,15 @@ class Matcher:
         return keys[lo:min(hi, lo + FUZZY_PREFIX_MAX_CANDS)]
 
     def _fuzzy_prefix(self, q, cutoff=85):
-        """첫 4글자가 같은 사전 문장 중 앞부분이 q와 가장 비슷한 것. (키, 테이블) 또는 None."""
+        """첫 4글자가 같은 사전 문장 중 앞부분이 q와 가장 비슷한 것. (점수, 키, 테이블, 동점) 또는 None.
+
+        동점: 최고점 후보가 하나면 None, 여럿인데 번역이 숫자만 다르거나 가장 짧은 번역이 나머지의 앞부분이면
+        'numbers' (안 보이는 숫자는 '?'), 번역이 서로 다르면 'differs'.
+        예전에는 먼저 찾은 후보를 골라서, 같은 앞부분의 다른 문장이 실행할 때마다(집합 순서) 바뀌어 나왔다.
+        """
         if len(q) < FUZZY_PREFIX_MIN_LEN:
             return None
-        best = None
+        best, tied = None, set()
         for keys, table, k in ((self.keys, self.table, q), (self.skel_keys, self.skel, skeleton(q))):
             # 첫 4글자에 OCR 혼동 글자가 있으면 후보를 못 찾으므로 바꿔 본 머리글자도 쓴다 (欲,好困 → 欸,好困)
             starts = {k[:4]} | {k[:i] + c + k[i + 1:4] for i, ch in enumerate(k[:4])
@@ -623,9 +756,27 @@ class Matcher:
                 heads |= {h[:i] + "." + h[i:3] for i in (1, 2)}
             for key in (key for head in heads for key in self._bucket(keys, head)):
                 score = fuzz.ratio(k, key[:len(k)])
-                if score >= cutoff and (best is None or score > best[0]):
-                    best = (score, key, table)
-        return best
+                if score >= cutoff and (best is None or score > best):
+                    best, tied = score, {(key, id(table))}
+                elif score >= cutoff and score == best:
+                    tied.add((key, id(table)))
+        if best is None:
+            return None
+        tables = {id(self.table): self.table, id(self.skel): self.skel}
+        # 같은 점수면 짧은(q에 가까운) 문장, 그다음 글자 순서로: 실행마다 같은 결과
+        key, tid = min(tied, key=lambda kt: (len(kt[0]), kt[0], kt[1] != id(self.table)))
+        kind = None
+        if len(tied) > 1:
+            shapes = {kt: skeleton(tables[kt[1]][kt[0]][1]) for kt in tied}
+            kind = "numbers"
+            if len(set(shapes.values())) > 1:
+                # 가장 짧은 번역이 나머지의 앞부분이면(같은 문장 뒤에 더 붙은 판) 그것을 쓰고, 아니면 고를 근거가 없음
+                loose = {kt: re.sub(r"[\W_#]+", "", s) for kt, s in shapes.items()}
+                key, tid = min(tied, key=lambda kt: (len(loose[kt]), len(kt[0]), kt[0], kt[1] != id(self.table)))
+                base = loose[(key, tid)]
+                if not base or not all(v.startswith(base) for v in loose.values()):
+                    kind = "differs"
+        return best, key, tables[tid], kind
 
     # ------------------------------------------------------------ 찾기
 
@@ -746,42 +897,100 @@ class Matcher:
         if differs and len(literal_zh) == len(literal_q) == n_out:
             it = iter(literal_q)
             out = NUMBER.sub(lambda m: next(it), out)
-        elif differs and strict:
-            return None
-        elif ((differs or ambiguous or skeleton(zh) in self.skel_multi) and not strict
+        elif ((differs or ambiguous or skeleton(zh) in self.skel_multi) and (not strict or ambiguous)
               and len(literal_q) < len(literal_zh) == n_out):
             # 앞부분만 보이는 문장 ('攻击力+25%，攻击速度' ↔ 사전 '攻击力+4%，攻击速度+4', 재능 잠재 단계별 문장):
-            # 보이는 숫자는 화면 값, 안 보이는 뒤 숫자는 단계마다 다를 수 있으므로 '?'
+            # 보이는 숫자는 화면 값, 안 보이는 뒤 숫자는 단계마다 다를 수 있으므로 '?'.
+            # strict여도 숫자만 다른 후보가 여럿(ambiguous)이면 같은 방식 (어느 후보의 숫자도 고르지 않음)
             it = iter(literal_q)
             out = NUMBER.sub(lambda m: next(it, None) or "?" + ("%" if m.group().endswith("%") else ""), out)
+        elif differs and strict:
+            return None
         return out
+
+    @staticmethod
+    def _pick_among(cands, table, qlen):
+        """앞부분이 같은 사전 문장 후보들 중 하나를 고른다. (키, 점수) 또는 None.
+
+        앞부분만 보고는 어느 문장인지 모를 때 추측해 채우지 않는다:
+          - 번역이 숫자만 다르면 첫 후보 (안 보이는 숫자는 _fill이 '?'로)        → 100
+          - 가장 짧은 번역이 나머지 번역들의 앞부분이면 (같은 문장 뒤에 더 붙은 판) 그것 → 90
+          - 아니면 길이가 q에 가장 가까운 후보가 q의 1.3배 이하일 때만          → 80
+          - 그 밖에는 None ('<心连心>让敌人通过…' 뒤가 스테이지마다 다른 문장, 다른 맹약 이름이 붙은 문장 등)
+        """
+        if len(cands) == 1:
+            return cands[0], 100
+        shapes = {c: skeleton(table[c][1]) for c in cands}
+        if len(set(shapes.values())) == 1:
+            return cands[0], 100
+        loose = {c: re.sub(r"[\W_#]+", "", s) for c, s in shapes.items()}
+        base = min(cands, key=lambda c: (len(loose[c]), len(c), c))
+        if loose[base] and all(loose[c].startswith(loose[base]) for c in cands):
+            return base, 90
+        shortest = min(len(c) for c in cands)
+        near = [c for c in cands if len(c) == shortest]
+        if len(near) == 1 and shortest <= qlen * 1.3:
+            return near[0], 80
+        return None
+
+    def _prefix_hit(self, q):
+        """q로 시작하는 사전 문장 (줄이 잘렸거나 대사가 다 나오기 전). ('prefix', 원문, 번역, 점수) 또는 None.
+
+        그런 문장이 여럿이면 _pick_among으로 고르고, 못 고르면 None.
+        """
+        # 숫자 비교는 정규화한 키로 (원문의 서식 태그 이름 <$ba.dt.burning2>의 숫자를 세지 않게, 폰과 같음)
+        nq = digits(q)
+        cands = [k for k in self._bucket(self.keys, q) if digits(k)[:len(nq)] == nq]
+        pick = self._pick_among(cands, self.table, len(q)) if cands else None
+        if not pick:
+            return None
+        k, score = pick
+        zh, ko = self.table[k]
+        # 같은 앞부분으로 시작하는 문장이 여럿이면(재능 잠재 단계별 수치) 안 보이는 뒤 숫자는 어느 것인지 모름
+        ambiguous = len(cands) > 1
+        # 줄이 잘려 앞부분만 보이는 스킬 설명: 번역 틀의 변수({same_wave_repeat_damage_scale:0%})를 날것으로 보이지 않게
+        if PLACEHOLDER.sub("", ko.replace("{@nickname}", "")) != ko.replace("{@nickname}", ""):
+            ko = self._fill(zh, ko, q)
+        elif ambiguous and NUMBER.search(TAG.sub("", ko)):
+            ko = self._fill(zh, ko, q, ambiguous=True)
+        return "prefix", zh, ko, score
 
     def _whole(self, q, min_prefix=6, fuzzy_cutoff=85):
         if q in self.table:
             return "exact", *self.table[q], 100
-        if len(q) >= min_prefix:
-            k = self._prefix(self.keys, q)
-            # 숫자 비교는 정규화한 키로 (원문의 서식 태그 이름 <$ba.dt.burning2>의 숫자를 세지 않게, 폰과 같음)
-            if k and digits(k)[:len(digits(q))] == digits(q):
-                zh, ko = self.table[k]
-                # 같은 앞부분으로 시작하는 문장이 여럿이면(재능 잠재 단계별 수치) 안 보이는 뒤 숫자는 어느 것인지 모름
-                i = bisect.bisect_left(self.keys, q)
-                ambiguous = k != q and i + 1 < len(self.keys) and self.keys[i + 1].startswith(q)
-                # 줄이 잘려 앞부분만 보이는 스킬 설명: 번역 틀의 변수({same_wave_repeat_damage_scale:0%})를 날것으로 보이지 않게
-                if PLACEHOLDER.sub("", ko.replace("{@nickname}", "")) != ko.replace("{@nickname}", ""):
-                    ko = self._fill(zh, ko, q)
-                elif ambiguous and NUMBER.search(TAG.sub("", ko)):
-                    ko = self._fill(zh, ko, q, ambiguous=True)
-                return "prefix", zh, ko, 100
         sq = skeleton(q)
+        # 숫자 틀이 통째로 맞으면('攻击力+50%' = 틀 '攻击力+#') 앞부분 일치보다 그쪽. 앞부분 일치로 가면 같은 수치로
+        # 시작하는 긴 설명문('攻击力+50%，自身造成物理和法术伤害时…')이 나왔다
+        # 여러 줄 항목의 한 줄 틀(skel_line)도 통째로 같으면 인정 (첫 줄만 보이는 맹약 설명)
+        skel_table = self.skel if sq in self.skel else self.skel_line
+        skel_exact = "#" in sq and HAN.search(sq) and sq in skel_table
+        # 단, q가 숫자로 끝나고 사전에 그 뒤로 숫자·'%'가 이어지는 문장이 있으면 줄 끝에서 숫자가 잘렸을 수 있다
+        # ('<战斗中>【伊比利亚】每叠加2层，本干员攻击力+1' + 다음 줄 '%'): 이때는 앞부분 일치를 먼저 본다
+        number_first = skel_exact and not (q[-1:].isdigit() and len(q) >= min_prefix and any(
+            len(k) > len(q) and k[len(q)] in "%.0123456789" for k in self._bucket(self.keys, q)))
+        if len(q) >= min_prefix and not number_first:
+            hit = self._prefix_hit(q)
+            if hit:
+                return hit
         if "#" in sq and HAN.search(sq):
-            k = sq if sq in self.skel else (self._prefix(self.skel_keys, sq) if len(sq) >= min_prefix else None)
-            if k:
-                zh, ko = self.skel[k]
+            pick, cands, table = ((sq, 100), [sq], skel_table) if skel_exact else (None, [], self.skel)
+            if not skel_exact and len(sq) >= min_prefix:
+                # 앞부분만 맞는 틀도 여럿이면 앞부분 일치와 같은 규칙으로 고른다 ('<战斗中>部署时【阿戈尔】盟约每叠加20'은
+                # 뒤가 '攻击力+1%'인 틀과 '攻击速度+1'인 틀이 있어, 한쪽 틀의 다른 숫자('10회')가 나왔다)
+                cands = self._bucket(self.skel_keys, sq)
+                pick = self._pick_among(cands, self.skel, len(sq)) if cands else None
+                if not pick:
+                    # 여러 줄 항목의 한 줄 틀의 앞부분 ('…攻击速度+51，持续45秒'까지만 보인 첫 줄). 위 후보들이 모두 그 줄로
+                    # 시작할 때만 (뒤 줄만 다른 문장들). 위 후보끼리 첫 줄부터 다르면 이 줄 틀도 추측이다
+                    lcands = self._bucket(self.skel_line_keys, sq)
+                    lpick = self._pick_among(lcands, self.skel_line, len(sq)) if lcands else None
+                    if lpick and all(c.startswith(lpick[0]) for c in cands):
+                        pick, cands, table = lpick, lcands, self.skel_line
+            if pick:
+                k, score = pick
+                zh, ko = table[k]
                 # 앞부분만 맞는 틀이 둘 이상이면(재능 잠재 단계별 '4(+1)초' 등) 안 보이는 숫자는 어느 것인지 모름
-                i = bisect.bisect_left(self.skel_keys, sq)
-                ambiguous = k != sq and i + 1 < len(self.skel_keys) and self.skel_keys[i + 1].startswith(sq)
-                return "number", zh, self._fill(zh, ko, q, ambiguous=ambiguous), 100
+                return "number", zh, self._fill(zh, ko, q, ambiguous=len(cands) > 1), score
         # 헷갈리는 글자 교정 (한 글자만 바꿔 보고, 후보가 하나일 때만). 한 글자짜리는 안 함 (홈 로고 '干' → 于 '에')
         if 2 <= len(q) <= 12:
             found = {q[:i] + c + q[i + 1:] for i, ch in enumerate(q) for c in CONFUSE_MAP.get(ch, "") if c != ch}
@@ -799,9 +1008,11 @@ class Matcher:
             cands = [k for n in range(len(q) - span, len(q) + span + 1) for k in self.by_len.get(n, ())]
             best = process.extractOne(q, cands, scorer=fuzz.ratio, score_cutoff=fuzzy_cutoff) if cands else None
             # OCR 문구가 사전 문장보다 꽤 길면 뒷부분 뜻이 빠지므로 쓰지 않음 (精英阶段1后解锁 ≠ 精英阶段1后)
+            # 차이에 부정 글자가 있으면 뜻이 반대일 수 있어 아주 비슷할 때만 ('是那样的。' ≠ '不是那样的……' 91점)
             if (best and len(best[0]) >= len(q) * 0.85
                     and digits(self.table[best[0]][0]) == digits(q) and romans(best[0]) == romans(q)
-                    and CN_NUM.findall(best[0]) == CN_NUM.findall(q) and brackets_agree(q, best[0])):
+                    and CN_NUM.findall(best[0]) == CN_NUM.findall(q) and brackets_agree(q, best[0])
+                    and (best[1] >= 95 or not negation_differs(q, best[0]))):
                 return "fuzzy", *self.table[best[0]], round(best[1])
         # 숫자가 든 짧은 문구의 OCR 오타 ('剩余气收置角色：9' → 剩余可放置角色：{n}): 숫자를 #로 바꾼 틀끼리 비교
         sq = skeleton(q)
@@ -816,7 +1027,8 @@ class Matcher:
                 a, b = sq.replace("#", ""), best[0].replace("#", "")
                 if not a or not b or a[0] != b[0] or a[-2:] != b[-2:]:
                     best = None
-            if best and sq.count("#") == best[0].count("#") and CN_NUM.findall(best[0]) == CN_NUM.findall(sq):
+            if (best and sq.count("#") == best[0].count("#") and CN_NUM.findall(best[0]) == CN_NUM.findall(sq)
+                    and (best[1] >= 95 or not negation_differs(sq, best[0]))):
                 zh, ko = self.skel[best[0]]
                 filled = self._fill(zh, ko, q, strict=True)
                 if filled is not None:
@@ -824,17 +1036,31 @@ class Matcher:
         # 비슷한 앞부분 (설명문 일부만 보이는데 OCR 오타가 섞인 경우)
         fp = self._fuzzy_prefix(q, cutoff=88)
         # 짧은 글(라벨 두 개가 합쳐진 '移动速度三攻击速度')이 아주 긴 문장의 앞부분으로 잡히면 엉뚱한 설명문이 나옴
-        if fp and len(q) < 10 and len(fp[1]) > 2 * len(q):
+        # 숫자 틀로 비교했으면 틀 길이로 ('予愿安洁莉娜攻击628'(스탯 줄)은 틀 '予愿安洁莉娜攻击#' 9글자로 재능 설명의 앞부분에 걸렸음)
+        n = (len(skeleton(q)) if fp[2] is self.skel else len(q)) if fp else 0
+        if fp and n < 10 and len(fp[1]) > 2 * n:
+            fp = None
+        # 최고점 후보가 여럿이고 번역이 서로 다르면 고를 근거가 없음 (예전에는 먼저 찾은 것을 써서 실행마다 다른 문장이 나왔다)
+        if fp and fp[3] == "differs":
             fp = None
         if fp:
-            score, key, table = fp
+            score, key, table, kind = fp
             zh, ko = table[key]
+            # 부정 글자 비교는 겹치는 앞부분끼리 (q가 사전 문장보다 길면 뒤에 붙은 다음 줄 '本局不再提'의 不까지 세었음)
+            k = skeleton(q) if table is self.skel else q
+            n = min(len(k), len(key))
+            if score < 95 and negation_differs(k[:n], key[:n]):
+                return None
+            # 숫자만 다른 후보가 여럿이면(재능 잠재 단계별 수치) 안 보이는 숫자는 '?'
+            ambiguous = kind == "numbers"
             if table is self.skel:
-                filled = self._fill(zh, ko, q, strict=True)
+                filled = self._fill(zh, ko, q, strict=True, ambiguous=ambiguous)
                 return ("fuzzy_prefix", zh, filled, round(score)) if filled is not None else None
             if digits(zh)[:len(digits(q))] == digits(q):
                 if PLACEHOLDER.sub("", ko.replace("{@nickname}", "")) != ko.replace("{@nickname}", ""):
-                    ko = self._fill(zh, ko, q)
+                    ko = self._fill(zh, ko, q, ambiguous=ambiguous)
+                elif ambiguous and NUMBER.search(TAG.sub("", ko)):
+                    ko = self._fill(zh, ko, q, ambiguous=True)
                 return "fuzzy_prefix", zh, ko, round(score)
         return None
 
@@ -853,6 +1079,14 @@ class Matcher:
                 if word in self.table and (best[j] is None or len(best[j]) > len(best[i]) + 1):
                     best[j] = best[i] + [display(self.table[word][1])]
         return best[n] if best[n] and len(best[n]) >= 2 else None
+
+    def _run_ko(self, run, short=False):
+        """한자 덩어리 하나의 번역 (사전 그대로·숫자 틀 등, 안 되면 사전 낱말들로 빈틈없이 나눔). 못 하면 None."""
+        hit = self._whole(normalize(run), min_prefix=99) if len(run) >= 2 or short else None
+        if hit:
+            return display(hit[2])
+        words = self._split_words(normalize(run))  # 띄어쓰기 없이 붙은 태그 (支援减速 → 支援+减速)
+        return " ".join(words) if words else None
 
     def _segments(self, text):
         """한자 덩어리를 각각 번역하고 숫자·기호는 그대로 둔다. 모든 덩어리가 번역될 때만 성공.
@@ -885,14 +1119,17 @@ class Matcher:
             if run in UNITS and not short:
                 parts.append(("unit", UNITS[run]))
             else:
-                hit = self._whole(normalize(run), min_prefix=99) if len(run) >= 2 or short else None
-                if hit:
-                    parts.append(("ko", display(hit[2])))
-                else:
-                    words = self._split_words(normalize(run))  # 띄어쓰기 없이 붙은 태그 (支援减速 → 支援+减速)
-                    if not words:
-                        return None
-                    parts.append(("ko", " ".join(words)))
+                ko_run = self._run_ko(run, short)
+                # 숫자 바로 뒤의 단위가 낱말 앞에 붙은 덩어리 ('招募6个重装干员'의 '个重装干员'): 통째로 못 찾으면
+                # 단위는 숫자에 붙이고 나머지를 찾는다. '点'처럼 옮기지 않는 단위는 떼기만 ('额外获得3点技力' → 3 + 技力)
+                if ko_run is None and not short and text[:m.start()][-1:].isdigit():
+                    unit = next((u for u in UNIT_ORDER if run.startswith(u) and len(run) > len(u)), None)
+                    ko_run = unit and self._run_ko(run[len(unit):], short)
+                    if ko_run:
+                        parts.append(("unit", UNITS[unit]))
+                if not ko_run:
+                    return None
+                parts.append(("ko", ko_run))
             pos = m.end()
         parts.append(("raw", text[pos:]))
         if not any(kind != "raw" for kind, _ in parts) and not spans:
@@ -917,10 +1154,31 @@ class Matcher:
             ko = ko.replace(f"{k}", f" {v} ")
         return "segment", orig, re.sub(r"\s+", " ", ko).strip(), 100
 
+    @staticmethod
+    def _percent_as_9_at(text):
+        """'%'를 '9'로 읽은 것 같은 숫자들이 화면 숫자 중 몇 번째인지 (0부터). 셀 수 없으면 None."""
+        q = normalize(text)
+        starts = [m.start() for m in NUMBER.finditer(q)]
+        at = []
+        for m in PERCENT_AS_9.finditer(q):
+            pos = m.start(1) + 1  # 부호 다음이 숫자 시작
+            if pos not in starts:
+                return None
+            at.append(starts.index(pos))
+        return at or None
+
+    @staticmethod
+    def _slots_are_percent(zh, at):
+        """사전 원문 zh의 at번째 숫자 자리들이 모두 '%'로 끝나는가."""
+        if not at:
+            return False
+        slots = percent_slots(zh)
+        return all(i < len(slots) and slots[i] for i in at)
+
     def lookup(self, text, screen=None, edge=None):
         """(방식, 원문, 번역, 점수) 또는 None.
 
-        대사에 박사 이름이 들어가면('果然TESTDOC博士的指挥') 사전의 '{@nickname}' 자리로 바꿔 찾고,
+        대사에 박사 이름이 들어가면('果然Doctor博士的指挥') 사전의 '{@nickname}' 자리로 바꿔 찾고,
         번역에는 다시 이름을 넣는다 (settings.json의 nickname).
         """
         if self.nickname and self.nickname in text:
@@ -934,10 +1192,17 @@ class Matcher:
             hit = self._lookup(text.replace("卫成", "卫戍"), screen, edge)
         if (not hit or hit[0] in ("number", "segment", "fuzzy_number")) and PERCENT_AS_9.search(text):
             # OCR이 '+' 뒤 숫자의 '%'를 '9'로 읽은 경우 ('攻击力+259' = '攻击力+25%'). 원래대로는 숫자 틀에 맞아
-            # '+259'로 나오므로, '%'로 바꾼 쪽이 사전에 그대로 있거나 '%'가 든 틀에 맞을 때 그쪽을 쓴다
+            # '+259'로 나오므로, '%'로 바꿔 찾은 사전 문장에서 같은 순번의 숫자 자리가 '%'로 끝날 때만 그쪽을 쓴다.
+            # 예전에는 그 문장 어딘가에 '%'만 있으면 받아서 '攻击速度+59，持续49秒…'(자리는 %가 아님)가 '+5%'가 됐다
+            at = self._percent_as_9_at(text)
             fixed = self._lookup(PERCENT_AS_9.sub(r"\1%", text), screen, edge)
-            if fixed and (fixed[0] in ("exact", "alias") or (fixed[0] in ("number", "template", "fuzzy_number") and "%" in fixed[1])):
-                hit = fixed
+            if fixed and self._slots_are_percent(fixed[1], at):
+                if fixed[0] in ("exact", "alias"):  # '%'로 바꾼 문장이 사전에 그대로 있음 ('攻击力+259' = 攻击力+25%)
+                    hit = fixed
+                # 숫자 틀에 통째로 맞은 원래 결과는 그 틀의 같은 자리도 '%'일 때만 바꾼다 ('攻击力+399' ↔ 틀 '攻击力+4%…')
+                elif fixed[0] in ("number", "template", "fuzzy_number") and not (
+                        hit and hit[0] == "number" and not self._slots_are_percent(hit[1], at)):
+                    hit = fixed
         if hit and DATETIME_GLUED.search(hit[2]):
             hit = (hit[0], hit[1], DATETIME_GLUED.sub(r"\1 \2", hit[2]), hit[3])
         if hit and "{@nickname}" in hit[2]:
@@ -1077,10 +1342,13 @@ class Matcher:
         if not hit and len(stripped) >= 5:
             # 제목 양옆 장식선·아이콘이 글자로 읽힌 경우 (很一休息一下, 一休息一下十): 앞 두 글자·뒤 한 글자까지 떼어 봄
             # 떼는 앞 두 글자가 낱말이면 장식이 아님 ('教官奥尔佳的信物', '来自企鹅物流', '全员信赖提升')
+            # 떼는 앞부분이 숫자(+단위)면 장식이 아니라 수량 ('等级16本局信息', '招募6个重装干员': 숫자가 사라졌음)
             for a in (1, 2):
                 for b in (0, 1):
                     rest = stripped[a:len(stripped) - b]
                     if a == 2 and stripped[:2] in self.table:
+                        continue
+                    if DIGITS.search(stripped[:a]) and all(c.isdigit() or c in UNIT_CHARS for c in stripped[:a]):
                         continue
                     if (a + b) >= 2 and len(rest) >= 3 and rest in self.table:
                         hit = ("icon", *self.table[rest], 98)
