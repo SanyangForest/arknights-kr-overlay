@@ -6,7 +6,7 @@ package com.akkr.overlay
  *   → 이름+숫자(스탯) → 앞·뒤 아이콘 글자 떼기
  * PC판의 로고·화면별 별칭·괄호 틀 같은 나머지 규칙은 아직 옮기지 않았다.
  */
-class Matcher(private val dict: Dict) {
+class Matcher(private val dict: Dict, nickname: String = "") {
 
     data class Hit(val how: String, val zh: String, val ko: String)
 
@@ -14,8 +14,11 @@ class Matcher(private val dict: Dict) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Hit?>?) = size > 2000
     }
 
-    // 대사에 박사 이름이 들어가면 사전의 '{@nickname}' 자리로 바꿔 찾고 번역에 다시 넣는다 (PC판 settings.json)
-    private val nickname = dict.meta("nickname").orEmpty()
+    // 대사에 박사 이름이 들어가면 사전의 '{@nickname}' 자리로 바꿔 찾고 번역에 다시 넣는다 (PC판 settings.json).
+    // 이름은 앱 화면의 선택 입력칸에서 받는다. 사전 meta의 nickname은 쓰지 않는다: 공개 사전에 든 만든 사람의 이름이
+    // 다른 사람 폰의 번역에 그대로 찍혔음 (옛 사전이 남아 있어도 앱만 새로 깔면 바로 '박사'로)
+    private val nickname = nickname.trim()
+    private val nickNorm = PHONE_FIX.fold(Text.simplify(this.nickname)) { acc, (a, b) -> acc.replace(a, b) }
 
     // 흘러가는 안내 문구 (대리 지휘 전투 하단 등). 화면 끝에서 잘린 조각도 전체 문장으로 번역 (PC판 marquee)
     private val marquee = dict.meta("marquee").orEmpty().split('\n').filter { it.isNotEmpty() }
@@ -53,18 +56,31 @@ class Matcher(private val dict: Dict) {
 
     fun lookup(text: String): Hit? = synchronized(cache) {
         if (cache.containsKey(text)) return cache[text]
-        val named = nickname.isNotEmpty() && nickname in text
         val t = PHONE_FIX.fold(Text.simplify(text)) { acc, (a, b) -> acc.replace(a, b) }
-        var hit = find(if (named) t.replace(nickname, "{@nickname}") else t)
+        // 이름도 원문과 같은 변환을 거친 값으로 견준다 (번체자가 섞인 이름이 바뀌지 않았음)
+        val named = nickNorm.isNotEmpty() && nickNorm in t
+        var hit = find(if (named) t.replace(nickNorm, "{@nickname}") else t)
+        // 이름이 흔한 말·오퍼레이터 이름(阿米娅, 博士 등)이면 그 글자가 든 모든 글이 '{@nickname}' 틀에 맞지 않아
+        // 번역이 조용히 사라진다: 이름 자리로 바꿔 못 찾았으면 바꾸지 않고 다시 찾는다 (검토에서 찾음)
+        if (hit == null && named) hit = find(t)
         // 경고 삼각형 아이콘이 '八'로 읽혀 앞에 붙은 문장 ('八检测到当前代理指挥作战…'): 못 찾았으면 떼고 다시 (PC판과 같음)
         if (hit == null && t.startsWith("八") && Text.hanCount(t) >= 6) hit = find(t.substring(1))
         // 날짜와 시각이 붙은 것 ('만료 시간 2026/11/2303:59'): OCR이 사이 공백을 빼먹음 (PC판 DATETIME_GLUED)
         if (hit != null && DATETIME_GLUED.containsMatchIn(hit.ko)) hit = hit.copy(ko = DATETIME_GLUED.replace(hit.ko, "$1 $2"))
-        if (hit != null && "{@nickname}" in hit.ko) hit = hit.copy(ko = hit.ko.replace("{@nickname}", nickname))
+        if (hit != null && "{@nickname}" in hit.ko) hit = hit.copy(ko = withNickname(hit.ko))
         // OCR이 날짜와 시각 사이 공백을 빼먹어 번역에 '2026/11/2303:59'처럼 붙어 나온 것을 띄운다 (PC판과 같음)
         if (hit != null && DATE_TIME.containsMatchIn(hit.ko)) hit = hit.copy(ko = DATE_TIME.replace(hit.ko, "$1 $2"))
         cache[text] = hit
         hit
+    }
+
+    /**
+     * 번역의 박사 이름 자리. 이름을 모르면 '박사'로: 예전에는 빈 이름을 그대로 넣어 'Dr., 나는 여기 있어.'처럼 나왔다.
+     * 한섭 대사는 대개 '{@nickname} 박사'라 이름만 빼고('박사 박사'가 되지 않게), 'Dr.{@nickname}'은 통째로 '박사'.
+     */
+    private fun withNickname(ko: String): String {
+        if (nickname.isNotEmpty()) return ko.replace("{@nickname}", nickname)
+        return ko.replace(NICK_BEFORE_TITLE, "").replace(NICK_DR, "박사").replace("{@nickname}", "박사")
     }
 
     private fun find(text: String): Hit? {
@@ -618,6 +634,9 @@ class Matcher(private val dict: Dict) {
     }
 
     companion object {
+        // 박사 이름을 모를 때: '{@nickname} 박사' → '박사', 'Dr.{@nickname}' → '박사'
+        private val NICK_BEFORE_TITLE = Regex("\\{@nickname\\}\\s*(?=박사)")
+        private val NICK_DR = Regex("Dr\\.\\s?\\{@nickname\\}")
         private const val MIN_PREFIX = 6
         private const val TAIL_FUZZY_MIN = 6
         private const val TAIL_FUZZY_CUTOFF = 75  // 바로 아래 줄일 때만 보므로(위치 조건) 조금 너그럽게

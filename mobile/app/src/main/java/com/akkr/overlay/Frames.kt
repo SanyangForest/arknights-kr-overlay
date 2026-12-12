@@ -25,6 +25,8 @@ object Frames {
         val small = Bitmap.createScaledBitmap(bmp, GW * 4, GH * 4, false)
         val px = IntArray(small.width * small.height)
         small.getPixels(px, 0, small.width, 0, 0, small.width, small.height)
+        // 캡처마다 만드는 작은 그림은 바로 돌려준다 (크기가 같으면 원본 그대로 돌려주므로 그때는 두기)
+        if (small !== bmp) small.recycle()
         val sum = FloatArray(GW * GH)
         for (y in 0 until small.height) for (x in 0 until small.width) {
             sum[(y / 4) * GW + x / 4] += lum(px[y * small.width + x])

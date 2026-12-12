@@ -13,9 +13,12 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
@@ -130,6 +133,26 @@ class MainActivity : Activity() {
                     getSharedPreferences(ReaderService.PREFS, MODE_PRIVATE).edit().putInt(ReaderService.KEY_INTERVAL, v).apply()
                 })
                 addView(text("길수록 게임 부담이 줄고(버벅임↓), 번역은 조금 늦게 바뀌어요.", 12f, DIM))
+                // 박사 이름 (선택): 대사에 이름이 나오는 문장을 찾고 번역에 그대로 넣는다. 공개 사전에는 이름을 넣지 않으므로
+                // 비워 두면 그 자리를 '박사'로 보여 준다. 이 폰 안(앱 설정)에만 저장
+                addView(text("박사 이름 (선택)", 15f, TEXT, bold = true).apply { setPadding(0, dp(14f), 0, 0) })
+                addView(EditText(this@MainActivity).apply {
+                    setSingleLine()
+                    textSize = 15f
+                    setTextColor(TEXT)
+                    setHintTextColor(DIM)
+                    hint = "게임 속 내 이름"
+                    setText(getSharedPreferences(ReaderService.PREFS, MODE_PRIVATE).getString(ReaderService.KEY_NICKNAME, ""))
+                    addTextChangedListener(object : TextWatcher {
+                        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                        override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                        override fun afterTextChanged(s: Editable?) {
+                            getSharedPreferences(ReaderService.PREFS, MODE_PRIVATE).edit()
+                                .putString(ReaderService.KEY_NICKNAME, s?.toString()?.trim().orEmpty()).apply()
+                        }
+                    })
+                })
+                addView(text("대사에 내 이름이 나올 때 번역에 넣어요. 비워 두면 '박사'로 나와요.", 12f, DIM))
             })
         } else {
             start = accentButton("2. 번역 시작") { requestCapture() }.apply { isEnabled = false }
@@ -145,10 +168,12 @@ class MainActivity : Activity() {
                     "번역 상자 아래 글자가 바뀌면 그 상자가 사라지고, 화면이 멈추면 새로 번역합니다.\n" +
                     "알림을 누르면 번역이 멈춥니다.", 12f, DIM))
             })
-            if (Build.VERSION.SDK_INT >= 33 &&
-                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-            ) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2)
         }
+        // 알림 권한 (안드로이드 13+): 화면 녹화 방식의 번역 중 알림, 두 방식 모두의 '새 앱' 알림.
+        // 예전에는 화면 녹화 방식에서만 물어서, 접근성 방식(14+)에서는 새 앱 알림이 소리 없이 버려졌다
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2)
 
         root.addView(card().apply {
             addView(text("업데이트", 15f, TEXT, bold = true))

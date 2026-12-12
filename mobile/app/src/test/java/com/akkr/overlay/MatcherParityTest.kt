@@ -1,5 +1,6 @@
 package com.akkr.overlay
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -63,7 +64,8 @@ class MatcherParityTest {
     @Test
     fun sameAsPc() {
         val db = File("src/main/assets/dict.db")
-        val m = Matcher(JdbcDict(db.absolutePath))
+        // cases.tsv의 박사 이름 대사는 실제 이름 대신 TESTDOC으로 적어 둔다 (공개 저장소에 이름이 남지 않게)
+        val m = Matcher(JdbcDict(db.absolutePath), TEST_NICKNAME)
         val core = setOf("exact", "prefix", "number", "confuse", "fuzzy", "fuzzy_number", "fuzzy_prefix", "icon", "alias", "rule", "logo")
         var same = 0; var coreTotal = 0; var coreSame = 0; var total = 0
         val diffs = mutableListOf<String>()
@@ -81,6 +83,55 @@ class MatcherParityTest {
         File("build/parity_diffs.tsv").writeText(diffs.joinToString("\n"))
         println("전체 $same/$total 같음, 핵심 규칙 $coreSame/$coreTotal 같음 (다른 것: build/parity_diffs.tsv)")
         assertTrue("핵심 규칙 일치율이 너무 낮음", coreSame >= coreTotal * 0.9)
+    }
+
+    /**
+     * 공개 사전에서 박사 이름(meta nickname)을 뺀 뒤: 이름을 모르면 그 자리를 '박사'로.
+     * 예전에는 빈 이름을 그대로 넣어 'Dr., 나는 여기 있어.'처럼 나왔다.
+     */
+    @Test
+    fun nicknameFallback() {
+        val base = JdbcDict(File("src/main/assets/dict.db").absolutePath)
+        // meta nickname이 빈 사전 (공개 사전과 같음)
+        val noName = object : Dict by base {
+            override fun meta(k: String) = if (k == "nickname") null else base.meta(k)
+        }
+        val m = Matcher(noName)
+        val dr = m.lookup("Dr.{@nickname}，我在。")?.ko
+        println("이름 없음: $dr")
+        assertEquals("박사, 나는 여기 있어.", dr)
+        // 한섭 대사는 대개 '{@nickname} 박사': '박사 박사'가 되지 않게
+        val (zh, ko) = titled(base)
+        val got = m.lookup(zh)?.ko.orEmpty()
+        println("이름 없음: ${ko.take(40)} → ${got.take(40)}")
+        assertTrue("{@nickname}이 남음: $got", "{@nickname}" !in got && "Dr., " !in got && "박사 박사" !in got)
+        assertTrue("박사가 빠짐: $got", "박사" in got)
+        // 옛 사전에 meta nickname(만든 사람의 이름)이 남아 있어도 쓰지 않는다 (다른 사람 폰에 그 이름이 찍히지 않게)
+        assertEquals("박사, 나는 여기 있어.", Matcher(base).lookup("Dr.{@nickname}，我在。")?.ko)
+        // 앱 화면에서 이름을 넣었으면 그 이름으로 찾고 넣는다
+        val named = Matcher(noName, TEST_NICKNAME).lookup("Dr.$TEST_NICKNAME，我在。")?.ko
+        assertEquals("Dr.$TEST_NICKNAME, 나는 여기 있어.", named)
+        // 이름 없이 실제 이름이 든 대사를 읽으면 번역을 못 하거나(null) '박사'로 나와야 한다 (빈 'Dr., '는 안 됨)
+        val other = Matcher(noName).lookup("Dr.$TEST_NICKNAME，我在。")?.ko
+        println("이름 없음, 다른 이름 대사: $other")
+        assertTrue("빈 이름이 들어감: $other", other == null || ("Dr., " !in other && "{@nickname}" !in other))
+    }
+
+    /** 번역이 '{@nickname} 박사'로 시작하는 사전 문장 하나 (zh, ko). */
+    private fun titled(d: JdbcDict): Pair<String, String> {
+        val c = DriverManager.getConnection("jdbc:sqlite:" + File("src/main/assets/dict.db").absolutePath)
+        return c.use {
+            it.createStatement().use { st ->
+                st.executeQuery("SELECT key, ko FROM entries WHERE ko LIKE '{@nickname} 박사%' AND key LIKE '%{@nickname}%' ORDER BY length(key) LIMIT 1").use { rs ->
+                    rs.next()
+                    rs.getString(1) to rs.getString(2)
+                }
+            }
+        }.also { (zh, _) -> assertTrue(d.exact(zh) != null) }
+    }
+
+    companion object {
+        const val TEST_NICKNAME = "TESTDOC"
     }
 
     /** 폰(ML Kit)에서 실제로 읽힌 문구들 (2026-10-31 폰 점검 기록) */

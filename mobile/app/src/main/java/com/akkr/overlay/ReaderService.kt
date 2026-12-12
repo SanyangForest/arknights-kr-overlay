@@ -10,13 +10,13 @@ import android.graphics.RectF
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityWindowInfo
 import java.util.concurrent.Executor
-import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
@@ -33,19 +33,13 @@ class ReaderService : AccessibilityService() {
 
     companion object {
         private const val TAG = "AkkrOverlay"
-        private const val INTERVAL_MS = 400L       // 게임 창 캡처 간격
-        // 화면이 이만큼 그대로였으면 캡처 간격을 늘린다 (캡처마다 그래픽 메모리에서 화면 한 장(약 10MB)을 복사함)
-        private const val IDLE_AFTER_MS = 2000L
-        private const val IDLE_INTERVAL_MS = 700L
-        private const val FORCE_REFRESH_MS = 6000L // 바뀐 게 없어 보여도 이 시간마다 다시 읽음 (예전 3초)
-        private const val MAX_WAIT_MS = 1500L      // 화면이 계속 움직여도 이만큼 기다렸으면 읽음
-        // 화면이 쉬지 않고 움직이면(전투) 이 간격보다 자주 읽지 않는다. 예전에는 전투 내내 1.5초마다 화면 전체를 읽어
-        // 게임이 가장 바쁠 때 OCR이 쉬지 않고 돌았음 (통신 장애·버벅임 의심, 11-26)
-        private const val BUSY_OCR_MS = 5000L
-        private const val MOTION_ALPHA = 0.1f      // 칸별 '자주 움직임' 평균의 갱신 비율
-        private const val MOTION_IGNORE = 0.35f    // 이보다 자주 움직이는 칸은 화면 변화로 치지 않음
+        private const val INTERVAL_MS = 400L       // 게임 창 캡처 간격 (캡처·OCR 시간 규칙은 CaptureScheduler)
         private const val SHIFT_RANGE = 24         // 상자 아래 글자가 이만큼(픽셀) 안에서 움직였으면 따라 옮김
+        private const val REOPEN_MS = 15_000L      // 사전을 열지 못했으면 이만큼마다 다시 해 봄
+        private const val FAIL_LIMIT = 3           // 캡처 실패가 이보다 많이 이어지면 상자를 치우고 게임 창을 다시 찾음
         const val PREFS = "akkr"
+        // 박사 이름 (앱 화면의 선택 입력칸). 비우면 대사의 박사 이름 자리를 '박사'로 (공개 사전에는 이름을 넣지 않음)
+        const val KEY_NICKNAME = "nickname"
         const val KEY_ON = "translate_on"
         // 화면 읽기(캡처) 간격, ms: 앱 화면의 '화면 읽기 간격' 버튼으로 바꿈. 길수록 게임 부담이 줄고 번역은 늦게 바뀜
         const val KEY_INTERVAL = "capture_ms"
@@ -69,16 +63,18 @@ class ReaderService : AccessibilityService() {
     private var view: OverlayView? = null
     private var worker: HandlerThread? = null
     private lateinit var bg: Handler
+    // 아래는 화면 읽기 스레드(bg)에서만 쓴다
     private var dict: DictStore? = null
     private var reader: PageReader? = null
-    // 아래는 화면 읽기 스레드(bg)에서만 쓴다
+    private var readerNick = ""       // reader를 만들 때 쓴 박사 이름
+    private var openTried = 0L        // 사전을 마지막으로 열어 본 때
+    private var openStamp = 0L        // 그때 사전 파일의 모습 (바뀌면 15초를 기다리지 않고 다시 엶)
+    private var failures = 0          // 이어진 캡처 실패 수
     private var shown: List<Shown> = emptyList()
     private val gone = ArrayDeque<Gone>()
     private var lastThumb: FloatArray? = null
-    private var motion = FloatArray(Frames.GW * Frames.GH)
-    private var dirtySince = 0L // 화면이 바뀌기 시작한 때 (0 = 바뀐 것 없음)
-    private var lastOcr = 0L
-    private var lastChange = 0L // 화면이나 상자 아래 원문이 마지막으로 바뀐 때 (캡처 간격 정하기)
+    private val grid = MotionGrid(Frames.GW * Frames.GH)
+    private val sched = CaptureScheduler()
     private val frame = Rect() // 캡처한 게임 창의 화면 위 자리
     // 게임 창 번호: 창 목록이 바뀔 때만 다시 찾는다 (gameWindow)
     @Volatile private var windowsDirty = true
@@ -90,18 +86,14 @@ class ReaderService : AccessibilityService() {
         connected = true
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         addOverlay()
-        val w = HandlerThread("reader").apply { start() }
+        // 화면 읽기는 게임보다 낮은 우선순위로 (캡처 비교·사전 찾기가 게임의 그리기·통신 스레드와 CPU를 다투지 않게)
+        val w = HandlerThread("reader", Process.THREAD_PRIORITY_BACKGROUND + Process.THREAD_PRIORITY_MORE_FAVORABLE).apply { start() }
         worker = w
         bg = Handler(w.looper)
         running = true
         bg.post {
-            try {
-                val d = DictStore.open(this)
-                dict = d
-                reader = PageReader(Matcher(d), d.recruit())
-            } catch (e: Exception) {
-                Log.e(TAG, "사전을 열지 못함", e)
-            }
+            // 처음 한 번은 사전이 없으면 받기까지 한다 (예전과 같음). 그 뒤 다시 열기는 currentReader
+            openReader(nickname())
             tick()
         }
     }
@@ -157,14 +149,71 @@ class ReaderService : AccessibilityService() {
     private fun captureMs() =
         getSharedPreferences(PREFS, MODE_PRIVATE).getInt(KEY_INTERVAL, INTERVAL_MS.toInt()).toLong().coerceIn(200L, 5000L)
 
+    private fun nickname() = getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_NICKNAME, null).orEmpty().trim()
+
     private fun next(delay: Long = INTERVAL_MS) {
         if (running) bg.postDelayed(::tick, delay)
     }
 
+    /**
+     * 지금 쓸 PageReader. 사전을 열지 못했으면 15초마다, 또는 사전 파일이 바뀌면(앱 화면이 받아 끼움) 다시 연다.
+     * 예전에는 서비스가 켜질 때 한 번 실패하면(첫 실행에 사전을 받는 중 등) 접근성을 껐다 켤 때까지 번역하지 않았다.
+     * 사전 파일이 아예 없으면 받기는 앱 화면에 맡긴다 (서비스가 15초마다 인터넷으로 받으려 하지 않게).
+     * 앱 화면에서 박사 이름을 바꾸면 그 이름으로 찾기만 새로 만든다.
+     */
+    private fun currentReader(): PageReader? {
+        val nick = nickname()
+        val r = reader
+        if (r != null && nick == readerNick) return r
+        val d = dict
+        if (r != null && d != null) {
+            r.close()
+            reader = null
+            return try {
+                makeReader(d, nick)
+            } catch (e: Exception) {
+                Log.e(TAG, "번역기를 다시 만들지 못함", e)
+                null
+            }
+        }
+        val stamp = dictStamp()
+        if (stamp == 0L || (stamp == openStamp && SystemClock.uptimeMillis() - openTried < REOPEN_MS)) return null
+        return openReader(nick)
+    }
+
+    /** 사전 파일의 모습 (없으면 0). DictStore가 새 파일로 바꿔 끼우면 달라진다. */
+    private fun dictStamp(): Long {
+        val f = DictStore.file(this)
+        return if (f.exists()) f.lastModified() * 31 + f.length() else 0L
+    }
+
+    private fun openReader(nick: String): PageReader? {
+        openTried = SystemClock.uptimeMillis()
+        openStamp = dictStamp()
+        reader?.close()
+        reader = null
+        dict?.close()
+        dict = null
+        return try {
+            val d = DictStore.open(this)
+            dict = d
+            makeReader(d, nick)
+        } catch (e: Exception) {
+            Log.e(TAG, "사전을 열지 못함", e)
+            null
+        }
+    }
+
+    private fun makeReader(d: DictStore, nick: String): PageReader {
+        val r = PageReader(Matcher(d, nick), d.recruit())
+        reader = r
+        readerNick = nick
+        return r
+    }
+
     private fun tick() {
         if (!running) return
-        val r = reader
-        if (r == null || !enabled()) {
+        if (!enabled()) {
             clear()
             next(1000)
             return
@@ -175,21 +224,46 @@ class ReaderService : AccessibilityService() {
             next(800)
             return
         }
+        // 게임이 앞에 있을 때만 사전을 (다시) 열거나 박사 이름을 반영한다 (앱 화면에서 이름을 치는 동안 글자마다 다시 만들지 않게)
+        val r = currentReader()
+        if (r == null) {
+            clear()
+            next(1000)
+            return
+        }
         val bounds = Rect().also { win.getBoundsInScreen(it) }
         takeScreenshotOfWindow(win.id, Executor { bg.post(it) }, object : TakeScreenshotCallback {
             override fun onSuccess(result: ScreenshotResult) {
+                failures = 0
+                var bmp: Bitmap? = null
                 try {
-                    step(toBitmap(result), bounds, r)
+                    bmp = toBitmap(result)
+                    step(bmp, bounds, r)
                 } catch (e: Exception) {
                     Log.w(TAG, "step", e)
+                } finally {
+                    // 게임 창 크기 그림(약 10MB): GC를 기다리지 않고 바로 돌려준다 (step이 끝나면 아무도 쥐고 있지 않음)
+                    bmp?.recycle()
                 }
-                val base = captureMs()
-                next(if (SystemClock.uptimeMillis() - lastChange > IDLE_AFTER_MS) max(base, IDLE_INTERVAL_MS) else base)
+                next(sched.nextDelay(SystemClock.uptimeMillis(), captureMs()))
             }
 
             override fun onFailure(errorCode: Int) {
                 Log.d(TAG, "캡처 실패 $errorCode")
-                next(if (errorCode == ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT) 200 else 1000)
+                if (errorCode == ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT) {
+                    next(200)
+                    return
+                }
+                failures++
+                // 게임 창이 없어졌거나(창 번호가 바뀜) 보안 창이면 띄워 둔 상자가 다른 화면 위에 그대로 남았다:
+                // 치우고 창을 다시 찾는다. 예전에는 실패해도 창 번호를 그대로 써서 1초마다 같은 실패를 되풀이했음
+                if (errorCode == ERROR_TAKE_SCREENSHOT_INVALID_WINDOW || errorCode == ERROR_TAKE_SCREENSHOT_SECURE_WINDOW ||
+                    failures > FAIL_LIMIT
+                ) {
+                    clear()
+                    windowsDirty = true
+                }
+                next(1000)
             }
         })
     }
@@ -217,7 +291,11 @@ class ReaderService : AccessibilityService() {
         val hb = result.hardwareBuffer
         try {
             val hw = Bitmap.wrapHardwareBuffer(hb, result.colorSpace) ?: error("캡처를 그림으로 바꾸지 못함")
-            return hw.copy(Bitmap.Config.ARGB_8888, false)
+            try {
+                return hw.copy(Bitmap.Config.ARGB_8888, false) ?: error("캡처를 복사하지 못함")
+            } finally {
+                hw.recycle()
+            }
         } finally {
             hb.close()
         }
@@ -227,7 +305,9 @@ class ReaderService : AccessibilityService() {
         if (shown.isEmpty() && lastThumb == null) return
         shown = emptyList()
         lastThumb = null
-        dirtySince = 0L
+        // 옛 화면의 '늘 움직이는 칸'·바쁜 화면 기록은 다음에 볼 화면에 맞지 않음
+        grid.reset()
+        sched.reset(SystemClock.uptimeMillis())
         publish()
     }
 
@@ -242,8 +322,8 @@ class ReaderService : AccessibilityService() {
             frame.set(bounds)
             shown = emptyList()
             lastThumb = null
-            motion = FloatArray(Frames.GW * Frames.GH)
-            lastChange = now
+            grid.reset()
+            sched.reset(now)
             publish()
         }
 
@@ -266,46 +346,47 @@ class ReaderService : AccessibilityService() {
                 s.p = s.p.moved(shift.first.toFloat(), shift.second.toFloat())
                 s.sig = Frames.signature(bmp, s.p.item.box)
                 s.patch = Frames.patch(bmp, s.p.item.box)
+                sched.boxMoved(now)
                 keep += s
             } else if (shift == null) {
-                if (dirtySince == 0L) dirtySince = now
+                sched.textGone(now)
                 gone.addLast(Gone(s.p.item.zh, RectF(s.p.item.box), now))
                 while (gone.size > 40) gone.removeFirst()
                 Log.d(TAG, "치움: ${s.p.item.zh.take(12)}")
             } else {
                 // 같은 자리에서 맞는데 서명만 달라짐 (깜빡이는 효과 등): 기준만 새로
                 s.sig = Frames.signature(bmp, s.p.item.box)
+                sched.boxMoved(now)
                 keep += s
             }
         }
         if (changedBoxes) {
             shown = keep
-            lastChange = now
             publish()
         }
 
-        // 2. 화면 변화: 바뀌는 중이면 멈출 때까지 기다린다 (늘 움직이는 칸은 빼고 봄)
+        // 2. 화면 변화: 바뀌는 중이면 멈출 때까지 기다린다 (늘 움직이는 칸은 빼고 봄, 시간 규칙은 CaptureScheduler)
         val thumb = Frames.thumbnail(bmp)
         val prev = lastThumb
         lastThumb = thumb
         // 화면 전환(홈 → 공개모집 등): 띄워 둔 상자를 모두 치운다. 글자 그림 비교만으로는 밝은 바탕의 작은 글('角色管理')이
         // 새 화면의 비슷한 자리와 맞다고 나와 옛 상자가 남았음 (PC판 SCENE_FRACTION과 같은 기준)
-        if (prev != null && shown.isNotEmpty() && sceneChanged(prev, thumb)) {
-            Log.d(TAG, "화면 전환: 상자 ${shown.size}개 치움")
-            shown = emptyList()
-            publish()
+        if (prev != null && MotionGrid.sceneChanged(prev, thumb)) {
+            if (shown.isNotEmpty()) {
+                Log.d(TAG, "화면 전환: 상자 ${shown.size}개 치움")
+                shown = emptyList()
+                publish()
+            }
+            // 옛 화면에서 늘 움직이던 칸(라이브2D 등)을 새 화면에서도 무시하지 않게, 바쁜 화면 기록도 처음부터
+            grid.reset()
+            sched.reset(now)
         }
-        val moving = prev == null || changed(prev, thumb)
-        if (moving) lastChange = now
-        if (moving && dirtySince == 0L) dirtySince = now
-        val settled = dirtySince != 0L &&
-            (!moving || (now - dirtySince >= MAX_WAIT_MS && now - lastOcr >= BUSY_OCR_MS))
-        if (!settled && now - lastOcr < FORCE_REFRESH_MS) return
+        val moving = prev == null || grid.changed(prev, thumb, now)
+        if (!sched.shouldRead(now, moving)) return
 
-        // 3. 읽고, 이미 띄운 상자와 맞춰 본다
-        dirtySince = 0L
-        lastOcr = now
+        // 3. 읽고, 이미 띄운 상자와 맞춰 본다. 읽은 글 목록이 직전과 같으면 강제로 다시 읽는 간격이 늘어난다
         val items = r.read(bmp, olds = shown.map { it.p.item })
+        sched.onRead(items.map { it.zh }.sorted().hashCode())
         reconcile(bmp, items)
     }
 
@@ -372,24 +453,4 @@ class ReaderService : AccessibilityService() {
 
     /** 글자 획 중 바뀌어도 되는 비율 (깜빡이는 글일수록 크게) */
     private fun offFrac(loose: Int) = minOf(0.2f + 0.15f * loose, 0.6f)
-
-    /** 화면이 바뀌었나. 칸마다 '자주 움직임'을 기억해 늘 움직이는 칸(라이브2D 등)은 빼고 본다. */
-    /** 화면 대부분(60% 넘게)이 크게 바뀌었나 (늘 움직이는 칸도 포함해서 잼). */
-    private fun sceneChanged(a: FloatArray, b: FloatArray): Boolean =
-        a.indices.count { abs(a[it] - b[it]) > 25f } > a.size * 0.6f
-
-    private fun changed(a: FloatArray, b: FloatArray): Boolean {
-        var total = 0f
-        var n = 0
-        var big = 0
-        for (i in a.indices) {
-            val d = abs(a[i] - b[i])
-            motion[i] = motion[i] * (1 - MOTION_ALPHA) + (if (d > 12) MOTION_ALPHA else 0f)
-            if (motion[i] > MOTION_IGNORE) continue
-            total += d
-            n++
-            if (d > 12) big++
-        }
-        return n > 0 && (total / n > 2f || big > maxOf(2f, n * 0.01f))
-    }
 }

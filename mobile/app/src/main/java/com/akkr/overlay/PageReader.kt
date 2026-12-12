@@ -2,17 +2,28 @@ package com.akkr.overlay
 
 import android.graphics.Bitmap
 import android.graphics.RectF
+import android.os.Process
 import android.util.Log
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import kotlin.math.max
 import kotlin.math.min
 
 /** 화면 한 장을 읽어(ML Kit) 줄을 합치고 사전에서 찾아 번역 상자 목록을 만든다. */
 class PageReader(private val matcher: Matcher, private val recruit: Recruit? = null) {
-    private val recognizer = TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
+    // 글자 인식을 게임보다 낮은 우선순위의 스레드 하나에서 돌린다. 기본은 ML Kit 공용 스레드(보통 우선순위)라
+    // 전투 중 OCR이 게임의 그리기·통신 스레드와 같은 무게로 CPU를 다퉜음 (버벅임·통신 장애 의심)
+    private val ocrThread: ExecutorService = Executors.newSingleThreadExecutor { job ->
+        Thread({
+            Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND + Process.THREAD_PRIORITY_MORE_FAVORABLE)
+            job.run()
+        }, "akkr-ocr").apply { isDaemon = true }
+    }
+    private val recognizer = TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().setExecutor(ocrThread).build())
 
     /**
      * covered: 번역 상자가 덮고 있는 자리 (상자가 캡처에 찍히는 화면 녹화 방식에서만). 거기서 읽힌 글자는 버린다.
@@ -209,7 +220,10 @@ class PageReader(private val matcher: Matcher, private val recruit: Recruit? = n
         return out
     }
 
-    fun close() = recognizer.close()
+    fun close() {
+        recognizer.close()
+        ocrThread.shutdown()
+    }
 
     companion object {
         private const val TAG = "AkkrOverlay"
