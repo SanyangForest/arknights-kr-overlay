@@ -61,6 +61,7 @@ class MainActivity : Activity() {
     private lateinit var bar: ProgressBar
     private lateinit var updStatus: TextView
     @Volatile private var dictReady = false
+    @Volatile private var dictFailed = false
     private var entries: Int? = null
     private var dictVer: String? = null
     private var dictBuilt: String? = null
@@ -99,7 +100,8 @@ class MainActivity : Activity() {
             // 접근성이 꺼져 있으면 맨 위에 크게 (업데이트 뒤 꺼지기도 함)
             banner = card(BANNER).apply {
                 addView(text("접근성이 꺼져 있어요", 16f, TEXT, bold = true))
-                addView(text("접근성에서 '${getString(R.string.app_name)}'을 켜야 게임 위에 번역이 뜹니다.", 13f, TEXT))
+                addView(text("접근성에서 '${getString(R.string.app_name)}'${objectParticle(getString(R.string.app_name))} " +
+                    "켜야 게임 위에 번역이 뜹니다. (삼성: 접근성 → 설치된 앱)", 13f, TEXT))
                 addView(accentButton("접근성 설정 열기") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) })
                 addView(plainButton("켜기가 회색으로 막혀 있으면: 제한된 설정 허용") {
                     startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
@@ -127,12 +129,12 @@ class MainActivity : Activity() {
                 addView(chips(ReaderService.TEXT_SCALE_CHOICES.sorted(), ::textScalePct, { "$it%" }) { v ->
                     getSharedPreferences(ReaderService.PREFS, MODE_PRIVATE).edit().putInt(ReaderService.KEY_TEXT_SCALE, v).apply()
                 })
-                addView(text("새로 뜨는 번역부터 적용돼요.", 12f, DIM))
+                addView(text("기본 100%. 새로 뜨는 번역부터 적용돼요.", 12f, DIM))
                 addView(text("화면 읽기 간격", 15f, TEXT, bold = true).apply { setPadding(0, dp(14f), 0, 0) })
                 addView(chips(ReaderService.INTERVAL_CHOICES, ::intervalMs, { seconds(it) }) { v ->
                     getSharedPreferences(ReaderService.PREFS, MODE_PRIVATE).edit().putInt(ReaderService.KEY_INTERVAL, v).apply()
                 })
-                addView(text("길수록 게임 부담이 줄고(버벅임↓), 번역은 조금 늦게 바뀌어요.", 12f, DIM))
+                addView(text("기본 ${seconds(ReaderService.DEFAULT_INTERVAL_MS)}. 길수록 게임 부담이 줄고(버벅임↓), 번역은 조금 늦게 바뀌어요.", 12f, DIM))
                 // 박사 이름 (선택): 대사에 이름이 나오는 문장을 찾고 번역에 그대로 넣는다. 공개 사전에는 이름을 넣지 않으므로
                 // 비워 두면 그 자리를 '박사'로 보여 준다. 이 폰 안(앱 설정)에만 저장
                 addView(text("박사 이름 (선택)", 15f, TEXT, bold = true).apply { setPadding(0, dp(14f), 0, 0) })
@@ -202,6 +204,13 @@ class MainActivity : Activity() {
     }
 
     private fun dp(v: Float) = (v * resources.displayMetrics.density).toInt()
+
+    /** 이름 뒤 '을/를': 마지막 글자에 받침이 있으면 '을' ('오버레이를') */
+    private fun objectParticle(name: String): String {
+        val c = name.lastOrNull() ?: return "을"
+        if (c !in '가'..'힣') return "을"
+        return if ((c - '가') % 28 == 0) "를" else "을"
+    }
 
     private fun round(color: Int, radius: Float, stroke: Int = 0) = GradientDrawable().apply {
         setColor(color)
@@ -310,10 +319,11 @@ class MainActivity : Activity() {
         }
         runOnUiThread {
             dictReady = r.isSuccess
+            dictFailed = r.isFailure
             r.onSuccess { (n, v, b) -> entries = n; dictVer = v; dictBuilt = b }
             r.onFailure {
                 status.visibility = View.VISIBLE
-                status.text = "사전을 준비하지 못했습니다: ${it.message}\n'업데이트 확인'을 눌러 다시 시도하세요."
+                status.text = "사전을 준비하지 못했어요. ${Updater.friendly(it)}\n('업데이트 확인'을 누르면 다시 받아요.)"
             }
             bar.visibility = View.GONE
             showVersions()
@@ -351,15 +361,21 @@ class MainActivity : Activity() {
         if (checking) return
         checking = true
         updateBtn.isEnabled = false
+        // 누른 것이 바로 보이게 (확인 결과가 지난번과 같아도)
+        updStatus.text = "업데이트 확인 중…"
+        bar.visibility = View.VISIBLE
+        bar.isIndeterminate = true
         thread {
             try {
                 if (!dictReady && !openDict()) return@thread
                 val r = runCatching { Updater.check(this, manual) }
                 val o = r.getOrNull()
                 if (o != null && (o.kind == Updater.Kind.PATCHED || o.kind == Updater.Kind.FULL)) openDict()
+                val at = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date())
                 runOnUiThread {
                     bar.visibility = View.GONE
-                    updStatus.text = r.fold({ describe(it) }, { "업데이트 확인 실패: ${it.message}" })
+                    updStatus.text = r.fold({ "${describe(it)}\n($at 확인)" },
+                        { "업데이트 확인 실패: ${Updater.friendly(it, hasDict = dictReady)}" })
                 }
                 val apk = o?.info?.takeIf { it.apkNewer }
                 pendingApk = apk
@@ -396,7 +412,7 @@ class MainActivity : Activity() {
                 updStatus.text = if (Updater.install(this, f)) "설치 화면에서 '업데이트'를 누르세요."
                 else "'이 출처의 앱 설치 허용'을 켠 뒤 '앱 업데이트'를 다시 누르세요."
             }
-            r.onFailure { updStatus.text = "앱을 받지 못했습니다: ${it.message}" }
+            r.onFailure { updStatus.text = "앱을 받지 못했어요. ${Updater.friendly(it)}" }
         }
     }
 
@@ -411,7 +427,8 @@ class MainActivity : Activity() {
 
     private fun textScalePct() = getSharedPreferences(ReaderService.PREFS, MODE_PRIVATE).getInt(ReaderService.KEY_TEXT_SCALE, 100)
 
-    private fun intervalMs() = getSharedPreferences(ReaderService.PREFS, MODE_PRIVATE).getInt(ReaderService.KEY_INTERVAL, 400)
+    private fun intervalMs() =
+        getSharedPreferences(ReaderService.PREFS, MODE_PRIVATE).getInt(ReaderService.KEY_INTERVAL, ReaderService.DEFAULT_INTERVAL_MS)
 
     private fun setOn(on: Boolean) {
         getSharedPreferences(ReaderService.PREFS, MODE_PRIVATE).edit().putBoolean(ReaderService.KEY_ON, on).apply()
@@ -429,10 +446,20 @@ class MainActivity : Activity() {
         if (a11yMode) {
             val a11y = a11yEnabled()
             banner.visibility = if (a11y) View.GONE else View.VISIBLE
-            a11yValue.text = if (a11y) "● 켜짐" else "● 꺼짐"
-            a11yValue.setTextColor(if (a11y) GOOD else BAD)
+            // 접근성은 켜져 있는데 서비스가 아직 붙지 않음 (막 켰거나, 서비스가 멈춤): 잠시 뒤 다시 봄
+            val svc = ReaderService.connected
+            a11yValue.text = when {
+                !a11y -> "● 꺼짐"
+                svc -> "● 켜짐"
+                else -> "● 켜짐 (연결 기다리는 중)"
+            }
+            a11yValue.setTextColor(if (a11y && svc) GOOD else if (a11y) DIM else BAD)
+            if (a11y && !svc && !isFinishing) a11yValue.postDelayed({ refresh() }, 2000)
             onSwitch.isChecked = isOn()
-            if (!dictReady) return
+            if (!dictReady) {
+                dictValue.text = if (dictFailed) "없음" else "준비 중…"
+                return
+            }
             dictValue.text = "${"%,d".format(entries ?: 0)}문장"
             status.visibility = View.GONE
             return

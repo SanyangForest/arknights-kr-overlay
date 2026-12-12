@@ -34,6 +34,7 @@ class ReaderService : AccessibilityService() {
     companion object {
         private const val TAG = "AkkrOverlay"
         private const val INTERVAL_MS = 400L       // 게임 창 캡처 간격 (캡처·OCR 시간 규칙은 CaptureScheduler)
+        const val DEFAULT_INTERVAL_MS = INTERVAL_MS.toInt()  // 앱 화면의 '화면 읽기 간격' 기본값
         private const val SHIFT_RANGE = 24         // 상자 아래 글자가 이만큼(픽셀) 안에서 움직였으면 따라 옮김
         private const val REOPEN_MS = 15_000L      // 사전을 열지 못했으면 이만큼마다 다시 해 봄
         private const val FAIL_LIMIT = 3           // 캡처 실패가 이보다 많이 이어지면 상자를 치우고 게임 창을 다시 찾음
@@ -221,9 +222,12 @@ class ReaderService : AccessibilityService() {
         val win = gameWindow()
         if (win == null) {
             clear()
+            // 게임이 앞에 없을 때 하루 한 번 업데이트 확인 (게임 중에는 Updater가 미룸)
+            Updater.autoCheck(this)
             next(800)
             return
         }
+        Updater.gameSeenAt = SystemClock.elapsedRealtime()
         // 게임이 앞에 있을 때만 사전을 (다시) 열거나 박사 이름을 반영한다 (앱 화면에서 이름을 치는 동안 글자마다 다시 만들지 않게)
         val r = currentReader()
         if (r == null) {

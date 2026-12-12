@@ -7,4 +7,5 @@
     android:canRetrieveWindowContent="true"
     android:canTakeScreenshot="true"
     android:description="@string/a11y_description"
-    android:notificationTimeout="200" />
+    android:notificationTimeout="200"
+    android:settingsActivity="com.akkr.overlay.MainActivity" />

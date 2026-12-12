@@ -47,6 +47,11 @@ object Updater {
     /** 이어 붙일 패치의 합이 전체 사전(압축)의 이만큼을 넘으면 전체를 받는다. */
     private const val PATCH_RATIO = 0.5
     private const val CHANNEL = "update"
+    /** 게임 창을 본 뒤 이만큼 지나야 자동 업데이트를 한다 (받기·사전 167MB 복사·적용이 게임과 겹치지 않게). */
+    private const val GAME_QUIET_MS = 30_000L
+
+    /** 게임 창을 마지막으로 본 때 (elapsedRealtime). ReaderService가 게임 창을 캡처할 때마다 적는다. */
+    @Volatile var gameSeenAt = 0L
 
     class Asset(val url: String, val sha256: String, val size: Long)
     class Patch(val from: Long, val to: Long, val asset: Asset)
@@ -112,6 +117,10 @@ object Updater {
         val app = ctx.applicationContext
         busy.lock()
         try {
+            // 같은 문구는 다시 알리지 않으므로, 확인을 새로 시작할 때는 지난 문구를 잊는다
+            // (앱을 연 때의 '확인 중…'이 남아 있어 버튼을 두 번째 누르면 아무 표시도 안 났음)
+            lastText = ""
+            lastPct = -2
             report("업데이트 확인 중…")
             val info = fetchInfo()
             prefs(app).edit().putLong(KEY_LAST_CHECK, System.currentTimeMillis()).apply()
@@ -149,13 +158,19 @@ object Updater {
         }
     }
 
-    /** 하루에 한 번 (접근성 서비스가 사전을 쓰는 동안 DictStore가 부름). 새 APK는 알림으로만 알림. */
+    /**
+     * 하루에 한 번. 새 APK는 알림으로만 알림.
+     * 게임이 앞에 있는 동안(게임 창을 본 지 30초 안)은 하지 않는다: 예전에는 번역 중 사전을 찾을 때(DictStore) 불려서
+     * 늘 게임 도중에 패치를 받고 사전 전체를 복사했다. 이제 ReaderService가 게임 창이 없을 때도 부른다.
+     */
     fun autoCheck(ctx: Context) {
         val app = ctx.applicationContext
+        if (SystemClock.elapsedRealtime() - gameSeenAt < GAME_QUIET_MS) return
         if (System.currentTimeMillis() - prefs(app).getLong(KEY_LAST_CHECK, 0) < DAY || busy.isLocked) return
         // 실패해도 한 시간 동안 다시 시도하지 않게 먼저 적어 둠 (성공하면 check가 다시 적음)
         prefs(app).edit().putLong(KEY_LAST_CHECK, System.currentTimeMillis() - DAY + 3600_000L).apply()
         thread(name = "akkr-update", isDaemon = true) {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
             try {
                 val o = check(app, manual = false)
                 Log.i(TAG, "자동 확인: ${o.kind} ${o.from} → ${o.to}")
@@ -351,6 +366,34 @@ object Updater {
             .setContentText("새 버전이 있습니다. 눌러서 업데이트")
             .setContentIntent(open).setAutoCancel(true).build())
         p.edit().putInt(KEY_NOTIFIED_APK, info.apkCode).apply()
+    }
+
+    /**
+     * 실패를 사용자에게 보일 한국어 안내로 (예외 원문의 영어·주소 대신). 원문은 로그에 남긴다.
+     * hasDict: 이미 사전이 있으면 그 사전으로 번역은 계속된다는 말을 붙인다.
+     */
+    fun friendly(e: Throwable, hasDict: Boolean = false): String {
+        Log.w(TAG, "실패", e)
+        var c: Throwable? = e
+        var net = false
+        while (c != null) {
+            if (c is java.net.UnknownHostException || c is java.net.ConnectException || c is java.net.SocketTimeoutException ||
+                c is java.net.NoRouteToHostException || c is javax.net.ssl.SSLException || c is java.net.SocketException
+            ) net = true
+            c = c.cause
+        }
+        val msg = e.message.orEmpty()
+        val http = Regex("HTTP (\\d{3})").find(msg)?.groupValues?.get(1)?.toInt()
+        val s = when {
+            net -> "인터넷에 연결하지 못했어요. 연결을 확인하고 다시 시도하세요."
+            http == 404 -> "업데이트 파일을 찾지 못했어요 (404). 잠시 뒤 다시 시도하세요."
+            http == 403 || http == 429 -> "서버가 잠시 요청을 막았어요 ($http). 몇 분 뒤 다시 시도하세요."
+            http != null && http >= 500 -> "서버에 문제가 있어요 ($http). 잠시 뒤 다시 시도하세요."
+            msg.startsWith("저장 공간 부족") -> "$msg. 저장 공간을 비운 뒤 다시 시도하세요."
+            msg.startsWith("받은 파일이 손상됨") || "바이트만 받음" in msg -> "받는 중에 파일이 손상됐어요. 다시 시도하세요."
+            else -> "실패했어요: ${msg.replace(Regex("https?://\\S+"), "").trim().ifEmpty { e.javaClass.simpleName }}"
+        }
+        return if (hasDict) "$s\n지금 사전으로 번역은 계속돼요." else s
     }
 
     // ---- 내려받기 ----
