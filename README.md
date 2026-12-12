@@ -25,6 +25,9 @@ finalize.bat                                 # 번역 반영 → 이름 통일 �
 
 - `build_dict.py`: 중국 서버·한국 서버 데이터를 짝지어 사전을 만듭니다. 한국 서버에 없는 문장은 `out/untranslated.tsv`로.
 - `extra/*.tsv`: 직접 번역·커뮤니티 표기·덮어쓰기. `merge_translations.py`, `unify_names.py`가 반영합니다.
+  `merge_translations.py`는 `chunks/`의 번역 결과로 `extra/claude_*.tsv`를 다시 쓰므로, 손으로 고친 표기는 `unify_names.py`의
+  RULES에 규칙으로 넣어야 남습니다 (규칙은 공식 문장과 대조해 맞지 않으면 거부, 줄표 '——'도 공식판처럼 '……'로).
+- `term_check.py`: 공식 한국어판과 다르게 쓴 용어 찾기 (읽기만 함, 약 20초).
 - 게임 데이터(`data/`), 중간 결과(`out/`, `chunks/` 등)는 저장소에 넣지 않습니다.
 - `build_story.py data\gamedata`: 스토리 대본 색인 `out/story.db` (스토리 따라가기용, finalize.bat이 함께 만듦).
 - `overlay/vocab.py build`: 녹화 화면으로 화면별 낱말장 `out/screen_vocab.json` (일부만 읽힌 글 알아보기).
