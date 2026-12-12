@@ -10,10 +10,14 @@
 또 한 줄의 원문에 다른 용어가 있고 그 용어의 공식 번역이 old와 같으면 그 줄에서는 바꾸지 않는다
 (邪魔 '붕괴체'→'데몬' 규칙이 같은 줄의 坍缩体(공식 '붕괴체')까지 데몬으로 바꿨던 일).
 
-사용법: python unify_names.py [--dry] [--files 'claude_content_*.tsv']   (--files 기본: claude_*.tsv)
+규칙 다음에는 번역문의 중국식 줄표 '——'를 공식 한국어판 관례대로 바꾼다 (fix_dashes, 아래 설명).
+
+사용법: python unify_names.py [--dry] [--report] [--files 'claude_content_*.tsv']   (--files 기본: claude_*.tsv)
+  --report: 규칙마다 공식 문장에서 old/fixed가 나온 수를 모두 보임
 """
 
 import argparse
+import re
 import sys
 from pathlib import Path
 
@@ -66,7 +70,9 @@ RULES = [
     ("循兽", "길잡이 짐승", "백비스트"),
     ("鼷兽", "마우스비스트", "무스비스트"),
     ("角兽", "뿔짐승", "혼비스트"),
-    ("灵绒兽", "영융수", "스피릿벨벳비스트"),
+    # 灵绒兽: 공식 '스피릿 벨벳비스트' (공식 문장 9개 모두 띄어 씀, 12-12 고침)
+    ("灵绒兽", "영융수", "스피릿 벨벳비스트"),
+    ("灵绒兽", "스피릿벨벳비스트", "스피릿 벨벳비스트"),
     ("绒绒兽", "보송보송 짐승", "벨벳비스트"),
     ("兽亲", "페로의 짐승 친척", "페로 비스트 스튜어드"),
     ("兽亲", "짐승 친족", "비스트 스튜어드"),
@@ -250,7 +256,52 @@ RULES = [
     ("“龙之箭”", "'용의 화살'", "'용화살'"),
     ("“临界瞬爆”", "'임계 순폭'", "'임계 폭발'"),
     ("“标记射击”", "'표식 사격'", "'표적 사격'"),
+    # 2026-12-12 점검: 예전 묶음에 남은 비공식 용어. 비율은 out/dict_zh_ko.tsv 공식 문장 중 원문에 그 용어가 든 것에서 정한 표기가 나온 수
+    # 联合政府(볼리바르): 공식 '연립정부' 44/48 (띄어 쓴 '연립 정부' 2 포함, '연합 정부' 3)
+    ("联合政府", "연합 정부", "연립정부"),
+    ("联合政府", "연합정부", "연립정부"),
+    # 天灾: 공식 '재앙' 1650/1677 (천재지변 7, 천재 1, 재해 1). 天灾云 '재앙 구름', 小型天灾 '소규모 재앙'
+    ("天灾", "천재지변", "재앙"),
+    ("天灾", "천재", "재앙"),  # 天才(천재)가 같은 줄에 있으면 건너뜀 (RULE_EXCEPT)
+    ("天灾", "재해", "재앙"),  # 灾害·灾难(재해)이 같은 줄에 있으면 건너뜀
+    # 적 이름(괄호 표시, 통합 전략 문구): 공식 적 도감 이름 (enemy_handbook_table, 威龙은 공식 문장 속 <랩터>도 1)
+    ("<寒霜>", "<서리>", "<프로스트>"),
+    ("<霜锐>", "<서리칼날>", "<프로스트샤프>"),
+    ("<威龙>", "<위룡>", "<랩터>"),
+    ("<妖怪>", "<요괴>", "<요마>"),
+    ("<御4>", "<어4>", "<디펜더-4>"),
+    ("<屠夫>", "<도살자>", "<도축자>"),
+    # 血债账款: 공식 '벤데타' 17/18
+    ("血债账款", "혈채 장부", "벤데타"),
+    # 杜林人: 공식 '두린족' 242/303 (나머지는 '두린')
+    ("杜林人", "두린", "두린족"),
+    # 瓦伊凡: 공식 '와이번' 152/153
+    ("瓦伊凡", "바이번", "와이번"),
+    # 眠兽: 공식 '슬럼버풋' 23/23
+    ("眠兽", "잠자는 짐승", "슬럼버풋"),
+    # 赏金猎人: 공식 '바운티 헌터' 176/184 (우리 묶음도 019는 바운티 헌터, 043만 현상금 사냥꾼)
+    ("赏金猎人", "현상금 사냥꾼", "바운티 헌터"),
+    # 생息演算 등 아이템·생물 이름: 공식 이름 항목과 공식 문장 (蟹壳碎片 21/21, 蟹钳 10/10, 碎壳螈 6/6 = '다이묘 쇄각원' 포함)
+    ("蟹壳碎片", "게 껍데기 파편", "크랩 조각"),
+    ("蟹钳", "게 집게", "크랩 집게"),
+    ("蟹笼", "게 통발", "크랩 통발"),
+    ("碎壳螈", "깨진 껍질 도롱뇽", "쇄각원"),
+    ("碎壳螈", "껍질깨기 도롱뇽", "쇄각원"),
+    # 引路人: '별님은 잠들기 싫어'의 롤랑 호칭. 묶음 사이 길잡이 16 / 안내인 4로 갈렸던 것을 길잡이로 (공식 문장도 길잡이 5로 가장 많음).
+    # 스킬 이름 '길 잃은 자의 안내인'(迷途的引路人, 나무위키)은 그대로 (RULE_EXCEPT)
+    ("引路人", "안내인", "길잡이"),
 ]
+
+# 규칙을 쓰지 않을 줄: 원문에 이 말이 있으면 old가 그 말의 번역일 수 있어 그 줄은 건너뜀
+RULE_EXCEPT = {
+    ("天灾", "천재"): ("天才",),
+    ("天灾", "재해"): ("灾害", "灾难"),
+    ("引路人", "안내인"): ("迷途的引路人",),
+}
+
+
+def excepted(zh, term, old):
+    return any(x in zh for x in RULE_EXCEPT.get((term, old), ()))
 
 # (받침 있을 때, 없을 때). 긴 것부터 찾는다.
 PARTICLES = [
@@ -339,8 +390,15 @@ def shadow_terms(official, rules):
 
 
 def shadowed(zh, term, old, shadows):
-    """이 줄의 old가 다른 용어의 공식 번역일 수 있으면 True (그 줄에서는 이 규칙을 쓰지 않음)."""
-    return any(t != term and t in zh for t in shadows.get(old, ()))
+    """이 줄의 old가 다른 용어의 공식 번역일 수 있으면 True (그 줄에서는 이 규칙을 쓰지 않음).
+    규칙 용어 안에 든 짧은 용어는 따로 나온 것만 센다 (杜林人 줄의 '杜林'(공식 '두린')은 다른 용어가 아님)."""
+    return shadow_count(zh, term, old, shadows) > 0
+
+
+def shadow_count(zh, term, old, shadows):
+    """원문에 그런 다른 용어가 몇 번 나오는지."""
+    rest = zh.replace(term, "\0")
+    return sum(rest.count(t) for t in set(shadows.get(old, ())) if t != term)
 
 
 def count_forms(ko, old, fixed):
@@ -365,19 +423,106 @@ def validate(official, rules, shadows):
             if t in zh:
                 rows_by_term[t].append((zh, ko))
     ok, rejected, unseen = [], [], []
+    counts = {}
     for rule in rules:
         term, old, fixed = rule
         n_old = n_fixed = 0
         for zh, ko in rows_by_term[term]:
-            if shadowed(zh, term, old, shadows):
+            if shadowed(zh, term, old, shadows) or excepted(zh, term, old):
                 continue
             a, b = count_forms(ko, old, fixed)
             n_old += a
             n_fixed += b
+        counts[rule] = (n_old, n_fixed, len(rows_by_term[term]))
         (rejected.append((rule, n_old, n_fixed)) if n_old > n_fixed else ok.append(rule))
         if n_fixed == 0 and len(rows_by_term[term]) >= UNSEEN_MIN:
             unseen.append((rule, len(rows_by_term[term])))
+    validate.counts = counts
     return ok, rejected, unseen
+
+
+# ---------------------------------------------------------------- 줄표 '——'
+# 공식 한국어판은 중국어 '——'를 거의 옮기지 않는다. out/dict_zh_ko.tsv 공식 문장에서 잰 값(2026-12-12, '——'가 한 번 든 줄 기준):
+#   줄 끝(끊긴 말)    스토리 10,513줄: '……' 84%, 줄표 없앰 16%, 줄표 유지 0.1%   (뒤의 !?는 그대로: '——！' → '……!')
+#   줄 처음           스토리  2,037줄: '……' 87%, 없앰 12%, 유지 1%
+#   문장 가운데        스토리  5,134줄: '……' 66%, 쉼표·띄어쓰기 등으로 고쳐 씀 34%, 유지 0.2%
+#                     데이터  2,358줄: '……' 31%, 고쳐 씀 68%, 유지 1%   (기계적으로 고를 수 있는 것은 '……'뿐)
+#   출처·서명 표기     데이터    625줄: 유지 99%  ('——켈시', '…했다.——스파노스케', '…”——의무부 비망록 발췌', '——《책》')
+# 그래서: 출처·서명은 그대로 두고, 나머지는 '……'로 바꾼다. 문장 가운데는 '…… '(뒤에 띄어쓰기, 공식 3,857 대 1,714),
+# 문장부호 바로 뒤('정말?——잘됐다')는 '? ……잘됐다'(새 말의 시작). 셋 이상 이어진 줄표(구분선 '————')는 건드리지 않는다.
+DASH = re.compile(r"(?<!—)——(?!—)")
+DASH_OPEN = "'\"‘“「『([《<"
+DASH_CLOSE = "'\"’”」』)]》>!?.,~～！？。，"
+DASH_NOSPACE = ".,!?…)]}>’”」』~～:;"
+DASH_SENT = re.compile(r"[.!?。！？…♪~～]")
+DASH_END = ".!?。！？"
+DASH_QUOTE = "'\"’”」』)》"
+DASH_SOURCE = re.compile(r"발췌|《|摘自|节选|选自")
+DASH_TAG = re.compile(r"<[@$][^<>]{0,40}>|</>|</?color[^<>]{0,20}>|</?[ib]>")
+DASH_SHORT_WORD = re.compile(r"(?:^|[\s.,!?…'\"(\[<>~])[가-힣]$")
+LINE_BREAK = re.compile(r"(\r?\n|\\n)")
+
+
+def dash_action(before, after):
+    """한 줄 안에서 before——after의 '——'를 어떻게 할지: keep / end / start / after_punct / mid.
+    before/after는 같은 줄(줄바꿈 사이)의 앞뒤 글. 원문(중국어)에도 똑같이 쓸 수 있다 (공식 문장으로 잰 방법)."""
+    b = DASH_TAG.sub("", before).strip()
+    a = DASH_TAG.sub("", after).strip()
+    start = not b.strip(DASH_OPEN + " ")
+    if not a.strip(DASH_CLOSE + " "):
+        return "end"
+    tail = a.rstrip(DASH_CLOSE)
+    # 출처·서명: 뒤에 문장부호 없는 짧은 이름이 오고, 줄 처음이거나 앞 문장이 끝난 뒤 ('——켈시', '…했다.——스파노스케')
+    attrib = not DASH_SENT.search(a) and len(tail) <= 40 and "——" not in a
+    if (attrib or (start and DASH_SOURCE.search(a))) and (start or b[-1] in DASH_END + DASH_QUOTE):
+        return "keep"
+    if start:
+        return "start"
+    if b[-1] in DASH_END:
+        return "after_punct"
+    return "mid"
+
+
+def _fix_dash_line(line):
+    out, i = [], 0
+    for m in DASH.finditer(line):
+        act = dash_action(line[:m.start()], line[m.end():])
+        seg, j = line[i:m.start()], m.end()
+        if act == "keep":
+            out.append(seg + "——")
+            i = j
+            continue
+        if act != "start" or line[j:].lstrip(" ").startswith("…"):
+            seg = seg.rstrip(" ") if act != "start" else seg
+            while j < len(line) and line[j] == " ":
+                j += 1
+        nxt = line[j:j + 1]
+        if act == "start":
+            out.append(seg + ("" if nxt == "…" else "……"))
+        elif act == "end":
+            out.append(seg + ("" if seg.endswith("…") else "……"))
+        elif act == "after_punct":
+            out.append(seg + " " + ("" if nxt == "…" else "……"))
+        elif nxt == "…":  # A——……B → A……B
+            out.append(seg)
+        elif seg.endswith("…"):  # A……——B → A…… B (줄 처음의 '……——B'는 '……B')
+            out.append(seg + (" " if seg.rstrip("…").strip(DASH_OPEN + " ") else ""))
+        else:
+            # 짧은 말을 끊어 늘이는 것('캐——터——')은 띄우지 않는다 (공식 '말……안……해')
+            space = nxt and nxt not in DASH_NOSPACE and not DASH_SHORT_WORD.search(seg)
+            out.append(seg + "……" + (" " if space else ""))
+        i = j
+    out.append(line[i:])
+    return "".join(out)
+
+
+def fix_dashes(ko):
+    """번역문의 '——'를 공식 한국어판 관례대로 바꾼다 (위 설명). 태그·변수·구분선은 그대로. 여러 번 돌려도 같다."""
+    if "——" not in ko:
+        return ko
+    parts = LINE_BREAK.split(ko)
+    parts[::2] = [_fix_dash_line(p) for p in parts[::2]]
+    return "".join(parts)
 
 
 def main():
@@ -385,6 +530,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--dry", action="store_true", help="파일을 고치지 않고 바뀔 줄만 보임")
     ap.add_argument("--files", default="claude_*.tsv", help="extra/ 안에서 고칠 파일 (glob)")
+    ap.add_argument("--report", action="store_true", help="규칙마다 공식 문장 속 old/fixed 수를 보임")
     a = ap.parse_args()
     dry = a.dry
     if not DICT_TSV.exists():
@@ -397,12 +543,17 @@ def main():
         print(f"  거부: {term} '{old}'→'{fixed}' (공식 문장에서 '{old}' {n_old}번, '{fixed}' {n_fixed}번)")
     for (term, old, fixed), n in unseen:
         print(f"  확인 필요(적용은 함): {term} '{old}'→'{fixed}' — 원문이 든 공식 문장 {n}개에 '{fixed}'가 한 번도 없음")
-    total = 0
+    if a.report:
+        for (term, old, fixed), (n_old, n_fixed, n_rows) in validate.counts.items():
+            print(f"  {term} '{old}' {n_old} / '{fixed}' {n_fixed} (공식 문장 {n_rows}개)")
+    total = dash_total = 0
     per_rule = {}
-    skipped = 0
+    skipped = []
     for tsv in sorted((ROOT / "extra").glob(a.files)):
-        lines = tsv.read_text(encoding="utf-8").split("\n")
-        changed = 0
+        raw = tsv.read_bytes().decode("utf-8")
+        nl = "\r\n" if "\r\n" in raw else "\n"  # 파일의 줄바꿈 방식을 그대로 둔다
+        lines = raw.split(nl)
+        changed = dashed = 0
         for n, line in enumerate(lines[1:], 1):
             cols = line.split("\t")
             if len(cols) < 2:
@@ -411,13 +562,21 @@ def main():
             new = ko
             for term, old, fixed in rules:
                 if term in zh and old in new:
-                    if shadowed(zh, term, old, shadows):
-                        skipped += 1
+                    n_shadow = shadow_count(zh, term, old, shadows)
+                    if n_shadow:
+                        # old가 그 용어 수보다 많으면 이 규칙이 고칠 곳도 섞여 있을 수 있어 알린다
+                        if new.count(old) > n_shadow:
+                            skipped.append(f"{tsv.name}:{n + 1} {term} '{old}'→'{fixed}'")
+                        continue
+                    if excepted(zh, term, old):
                         continue
                     newer = replace_name(new, old, fixed)
                     if newer != new:
                         per_rule[(term, old, fixed)] = per_rule.get((term, old, fixed), 0) + 1
                     new = newer
+            dashes = fix_dashes(new)
+            dashed += dashes != new
+            new = dashes
             if new != ko:
                 if dry and changed < 3:
                     print(f"  {ko[:60]!r}\n→ {new[:60]!r}")
@@ -425,14 +584,19 @@ def main():
                 lines[n] = "\t".join(cols)
                 changed += 1
         if changed:
-            print(f"{tsv.name}: {changed}줄")
+            print(f"{tsv.name}: {changed}줄 (줄표 {dashed}줄)")
             total += changed
+            dash_total += dashed
             if not dry:
-                tsv.write_text("\n".join(lines), encoding="utf-8")
+                tsv.write_bytes(nl.join(lines).encode("utf-8"))
     for (term, old, fixed), n in sorted(per_rule.items(), key=lambda x: -x[1]):
         print(f"  규칙 {term} '{old}'→'{fixed}': {n}줄")
+    if dash_total:
+        print(f"  줄표 '——' → 공식 관례: {dash_total}줄")
     if skipped:
-        print(f"  다른 용어의 공식 번역이라 건너뜀: {skipped}곳")
+        print(f"  다른 용어의 공식 번역이라 건너뜀 {len(skipped)}곳 (필요하면 직접 고칠 것):")
+        for s in skipped:
+            print(f"    {s}")
     print(f"합계 {total}줄" + (" (미리보기)" if dry else ""))
 
 

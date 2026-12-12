@@ -6,6 +6,10 @@
   - 서식 태그(<@...>, </>, <color=...> 등)와 변수({...})가 원문과 같음
   - 원문의 숫자가 번역에 모두 있음
 
+경고 (받아들이되 알림):
+  - 번역에 중국식 줄표 '——'가 남음. 공식 한국어판은 '……'로 쓴다 (출처·서명 '——켈시'만 유지).
+    unify_names.py(finalize.bat에서 merge 다음에 실행)가 fix_dashes로 바꾸므로, 많이 나오면 안내문(CONTENT_PROMPT.md)을 확인
+
 사용법: python merge_translations.py [묶음 이름 접두어...]   (예: names, content)
 """
 
@@ -16,6 +20,7 @@ from collections import Counter
 from pathlib import Path
 
 from tsvio import esc
+from unify_names import fix_dashes
 
 ROOT = Path(__file__).parent
 CHUNKS = ROOT / "chunks"
@@ -39,12 +44,19 @@ def check(zh, ko):
     return None
 
 
+def warn(zh, ko):
+    """받아들인 번역에서 알려 둘 것 (버리지는 않음)."""
+    if fix_dashes(ko) != ko:
+        return "줄표 '——' 남음"
+    return None
+
+
 def merge(src):
     items = {it["id"]: it for it in json.loads(src.read_text(encoding="utf-8"))["items"]}
     parts = sorted(CHUNKS.glob(src.stem + ".out.part*.jsonl"))
     if not parts:
         return None
-    got, rejects = {}, []
+    got, rejects, warnings = {}, [], []
     for part in parts:
         for n, line in enumerate(part.read_text(encoding="utf-8").splitlines(), 1):
             if not line.strip():
@@ -63,6 +75,12 @@ def merge(src):
                 rejects.append((part.name, sid, reason, f"{items[sid]['zh'][:40]} → {str(ko)[:40]}"))
                 continue
             got[sid] = ko
+            note = warn(items[sid]["zh"], ko)
+            if note:
+                warnings.append((sid, note, ko))
+    if warnings:
+        print(f"  경고 {src.stem}: {warnings[0][1]} {len(warnings)}줄 (unify_names.py가 공식 관례대로 바꿈). 예: "
+              + " / ".join(f"{sid}: {ko[:30]!r}" for sid, _, ko in warnings[:3]))
     out = ROOT / "extra" / f"claude_{src.stem}.tsv"
     with open(out, "w", encoding="utf-8", newline="") as f:
         f.write("zh\tko\tsource\n")
