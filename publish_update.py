@@ -107,13 +107,23 @@ DICT_SOURCES = ["extra", "unify_names.py", "build_dict.py", "term_rules.tsv", "m
 
 
 def dirty_sources() -> list[str] | None:
-    """DICT_SOURCES 중 커밋 안 된 변경 (git status 줄). git을 못 돌리면 None."""
+    """DICT_SOURCES 중 커밋 안 된 변경 ('M 파일', '?? 파일'). git을 못 돌리면 None.
+
+    내용으로 비교한다 (git diff HEAD + 추적 안 하는 새 파일). git status는 finalize.bat이 extra/를 다시 쓰면
+    내용이 같아도 줄바꿈 때문에 'M'으로 보여, 바뀐 것 없이도 올리기가 멈췄다 (12-12).
+    """
+    git = ["git", "-c", f"safe.directory={ROOT.as_posix()}"]
     try:
-        r = subprocess.run(["git", "-c", f"safe.directory={ROOT.as_posix()}", "status", "--porcelain", "--", *DICT_SOURCES],
-                           cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
+        changed = subprocess.run([*git, "diff", "--name-only", "HEAD", "--", *DICT_SOURCES],
+                                 cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
+        new = subprocess.run([*git, "ls-files", "--others", "--exclude-standard", "--", *DICT_SOURCES],
+                             cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
     except OSError:  # git을 못 찾음
         return None
-    return [l for l in r.stdout.splitlines() if l.strip()] if r.returncode == 0 else None
+    if changed.returncode != 0 or new.returncode != 0:
+        return None
+    return ([f"M {l}" for l in changed.stdout.splitlines() if l.strip()]
+            + [f"?? {l}" for l in new.stdout.splitlines() if l.strip()])
 
 
 def run_tests() -> None:
