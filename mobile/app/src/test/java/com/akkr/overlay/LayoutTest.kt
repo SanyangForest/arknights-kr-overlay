@@ -85,6 +85,33 @@ class LayoutTest {
         assertTrue("앞 문단: ${blocks.map { it.text.take(12) }}", "于你。" in blocks[0].text && m.lookup(blocks[0].text) != null)
     }
 
+    /** 따로인 두 줄 아래 문단이 붙은 것 (녹화 app_20261205_1014/424, PC판 test_matcher와 같은 입력): 위 두 줄을 떼고 문단은 한 덩어리 */
+    @Test
+    fun dropsSeparateRowsAbove() {
+        val blocks = merge(
+            1280,
+            line(285, 254, 753, 278, "携带装备的【维多利亚】干员伤害提升至125%（受层数影响）"),
+            line(288, 280, 693, 301, "<每叠加25层>获得一件带有随机特殊效果的维式重锤"),
+            line(287, 302, 999, 326, "<在场6名不同【维多利亚】干员>【维多利亚】干员每携带1件装备攻击力+40%携带进阶装"),
+            line(286, 326, 388, 348, "备改为+80%"),
+        )
+        assertTrue("문단: ${blocks.map { it.text.take(14) }}",
+            blocks.size == 3 && blocks[2].text.endsWith("备改为+80%") && m.lookup(blocks[2].text) != null)
+    }
+
+    /** 사전에 없는 넓은 줄 20개: 되돌릴 때 사전 찾기가 줄 수의 제곱으로 늘지 않음 (예전 190번, 12-12 검토). 낱낱이 20줄 */
+    @Test
+    fun unknownWideParagraphIsCheap() {
+        val lines = (0 until 20).map { i ->
+            line(100, 100 + 30 * i, 900, 124 + 30 * i, "这是字典里没有的第${i}行测试文字内容相当长一些" + if (i % 3 == 2) "。" else "")
+        }
+        val t0 = System.nanoTime()
+        val blocks = merge(1280, *lines.toTypedArray())
+        val ms = (System.nanoTime() - t0) / 1_000_000
+        println("넓은 줄 20개: ${ms}ms")
+        assertTrue("줄 ${blocks.size}", blocks.size == 20)
+    }
+
     /** 위에서 아래로, 같은 줄은 왼쪽부터 (오른쪽 조각이 1px 위에 있어도) */
     @Test
     fun readingOrderRows() {

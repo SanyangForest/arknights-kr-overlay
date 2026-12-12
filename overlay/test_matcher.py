@@ -141,6 +141,27 @@ def main():
                         lambda s: m.lookup(s) is not None)
     check("merge_lines: 통째로 못 찾는 문단은 찾히는 앞부분까지 남김",
           "于你。" in lines[0]["text"] and m.lookup(lines[0]["text"]) is not None, str([ln["text"][:12] for ln in lines]))
+    # 따로인 두 줄 아래 문단이 붙은 것 (녹화 app_20261205_1014/424): 위 두 줄을 떼고 문단은 한 덩어리로
+    p424 = [("携带装备的【维多利亚】干员伤害提升至125%（受层数影响）", 285, 254, 753, 278),
+            ("<每叠加25层>获得一件带有随机特殊效果的维式重锤", 288, 280, 693, 301),
+            ("<在场6名不同【维多利亚】干员>【维多利亚】干员每携带1件装备攻击力+40%携带进阶装", 287, 302, 999, 326),
+            ("备改为+80%", 286, 326, 388, 348)]
+    lines = merge_lines([(quad(x0, y0, x1, y1), t, 0.9) for t, x0, y0, x1, y1 in p424], 1280, m.can_continue, m.is_entry,
+                        lambda s: m.lookup(s) is not None)
+    check("merge_lines: 위에 붙은 따로인 줄을 떼고 문단은 한 덩어리 (녹화 424)",
+          len(lines) == 3 and lines[2]["text"].endswith("备改为+80%") and m.lookup(lines[2]["text"]) is not None,
+          str([ln["text"][:14] for ln in lines]))
+    # 사전에 없는 넓은 줄 20개: 되돌릴 때 사전 찾기가 줄 수의 제곱으로 늘지 않음 (예전 190번·8초, 12-12 검토)
+    calls = []
+
+    def counting(s):
+        calls.append(s)
+        return m.lookup(s) is not None
+    wide = [(quad(100, 100 + 30 * i, 900, 124 + 30 * i), f"这是字典里没有的第{i}行测试文字内容相当长一些" + ("。" if i % 3 == 2 else ""), 0.9)
+            for i in range(20)]
+    lines = merge_lines(wide, 1280, m.can_continue, m.is_entry, counting)
+    check("merge_lines: 못 찾는 넓은 문단 되돌리기의 사전 찾기 수", len(calls) <= 30 and len(lines) == 20,
+          f"찾기 {len(calls)}번, 줄 {len(lines)}")
 
     # 8-1) 고친 규칙이 원래 맞던 것을 막지 않는지 (전후 비교에서 찾은 경우)
     hit, ko = ko_of("视想博物馆")

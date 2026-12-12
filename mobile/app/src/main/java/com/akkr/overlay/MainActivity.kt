@@ -372,7 +372,11 @@ class MainActivity : Activity() {
         bar.isIndeterminate = true
         thread {
             try {
-                if (!dictReady && !openDict()) return@thread
+                if (!dictReady && !openDict()) {
+                    // 사전을 못 열면 확인도 못 함 ('확인 중…'이 그대로 남았음). 까닭은 위 상태 칸에 나옴
+                    runOnUiThread { updStatus.text = "업데이트 확인 실패: 사전을 준비하지 못했어요 (위 안내를 보세요)" }
+                    return@thread
+                }
                 val r = runCatching { Updater.check(this, manual) }
                 val o = r.getOrNull()
                 if (o != null && (o.kind == Updater.Kind.PATCHED || o.kind == Updater.Kind.FULL)) openDict()
@@ -423,8 +427,18 @@ class MainActivity : Activity() {
 
     private fun size(b: Long) = if (b < 1_000_000) "%.1fKB".format(b / 1000.0) else "%.0fMB".format(b / 1_000_000.0)
 
+    private val pollA11y = Runnable { refresh() }
+    private var visible = false
+
+    override fun onPause() {
+        super.onPause()
+        visible = false
+        if (::a11yValue.isInitialized) a11yValue.removeCallbacks(pollA11y)
+    }
+
     override fun onResume() {
         super.onResume()
+        visible = true
         refresh()
     }
 
@@ -459,7 +473,9 @@ class MainActivity : Activity() {
                 else -> "● 켜짐 (연결 기다리는 중)"
             }
             a11yValue.setTextColor(if (a11y && svc) GOOD else if (a11y) DIM else BAD)
-            if (a11y && !svc && !isFinishing) a11yValue.postDelayed({ refresh() }, 2000)
+            // 다시 보기는 하나만 (refresh가 여러 곳에서 불려 2초 확인이 겹겹이 돌았음), 앱 화면이 보일 때만
+            a11yValue.removeCallbacks(pollA11y)
+            if (a11y && !svc && !isFinishing && visible) a11yValue.postDelayed(pollA11y, 2000)
             onSwitch.isChecked = isOn()
             if (!dictReady) {
                 dictValue.text = if (dictFailed) "없음" else "준비 중…"

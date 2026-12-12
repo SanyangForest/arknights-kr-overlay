@@ -60,7 +60,8 @@ def _join_same_line(boxes, can_continue):
             if overlap > 0.5 * min(h, m["y1"] - m["y0"]) and -h * 1.0 <= gap < h * 2 \
                     and can_continue(m["text"] + b["text"]):
                 m["text"] += b["text"]
-                m["x1"], m["y0"], m["y1"] = b["x1"], min(m["y0"], b["y0"]), max(m["y1"], b["y1"])
+                # 겹친 조각은 뒤 조각 끝이 앞 조각 끝보다 왼쪽일 수 있다 (폰 joinRow처럼 큰 쪽)
+                m["x1"], m["y0"], m["y1"] = max(m["x1"], b["x1"]), min(m["y0"], b["y0"]), max(m["y1"], b["y1"])
                 m["lh"] = max(m["lh"], b["lh"])
                 break
         else:
@@ -105,6 +106,17 @@ def merge_lines(items, screen_w, can_continue=None, is_entry=None, known=None, i
         is_noise = Matcher.is_noise
     boxes = _reading_order(_join_same_line([to_box(i) for i in items], can_continue))
     return _merge_boxes(boxes, screen_w, can_continue, is_entry, known, is_noise)
+
+
+# 잘못 이은 문단을 되돌릴 때 남길 앞부분 후보: 가장 긴 PREFIX_LONGEST개와, 그보다 짧으면 문장이 끝나는 곳에서 끊긴 것만,
+# 모두 PREFIX_TRIES개까지. 모든 앞부분을 찾아보고 남은 줄로 다시 되풀이하면 사전에 없는 넓은 줄 20개에 찾기 190번(8초)이
+# 들었다 (12-12 검토). 문장 끝에서만 찾으면 안 됨: 사전 문장의 앞부분도 '찾힘'이라, 합친 스테이지 설명의 앞부분이
+# 문장 가운데('…额外技力恢复')에서 끝나는 것을 남겨야 했다 (녹화 56·424)
+SENT_END = "。！？!?…」』”；;"
+PREFIX_LONGEST = 8
+PREFIX_TRIES = 12
+# 앞부분으로 못 찾으면 위 줄을 이만큼까지 떼어 본다: 따로인 줄(다른 항목)이 문단 위에 붙은 것 (녹화 424)
+LEAD_MAX = 3
 
 
 def _snap(m):
@@ -195,14 +207,24 @@ def _merge_boxes(boxes, screen_w, can_continue, is_entry, known, is_noise):
             if len(m["parts"]) == 1 or known(m["text"]):
                 out.append(m)
                 continue
-            # 이은 문장을 사전에서 못 찾음: 찾을 수 있는 가장 긴 앞부분까지만 잇고, 남은 줄은 다시 합쳐 본다.
+            # 이은 문장을 사전에서 못 찾음: 찾을 수 있는 가장 긴 앞부분(문장 끝에서 끊긴 것)까지만 잇고, 남은 줄은 다시 합쳐 본다.
             # 예전에는 모든 줄을 낱낱이 되돌려, 맞게 이은 앞부분까지 잃었다 (스테이지 설명 '所以趁早出发吧…于你。我方单位…'을
             # 한 글자씩 그리는 중에 조각 몇 개가 덜 그려져 이은 문장 전체는 못 찾고, 첫 줄만 남았음)
-            keep = next((sn for sn in reversed(m["snaps"][:-1]) if known(sn["text"])), None)
-            first = keep or {**m["parts"][0], "line_h": m["parts"][0]["lh"], "n_lines": 1}
-            out.append(first)
-            out.extend(_merge_boxes(m["parts"][len(first.get("parts", [None])):], screen_w, can_continue, is_entry,
-                                    known, is_noise))
+            cands = [sn for i, sn in enumerate(reversed(m["snaps"][:-1]))
+                     if i < PREFIX_LONGEST or sn["text"].rstrip()[-1:] in SENT_END]
+            keep = next((sn for sn in cands[:PREFIX_TRIES] if known(sn["text"])), None)
+            parts = m["parts"]
+            if keep:
+                out.append(keep)
+                out.extend(_merge_boxes(parts[len(keep["parts"]):], screen_w, can_continue, is_entry, known, is_noise))
+                continue
+            # 위에 따로인 줄이 붙었을 수 있다 (위수 협의 설명: '携带装备的…'·'<每叠加25层>…' 두 줄 아래 '<在场6名…' 문단이
+            # 붙어 통째로는 못 찾았음, 녹화 424): 위 줄 1~LEAD_MAX개를 떼고 남은 줄 전체가 찾히면 그것만 다시 합친다
+            lead = next((j for j in range(1, min(LEAD_MAX, len(parts) - 2) + 1)
+                         if known("".join(p["text"] for p in parts[j:]))), None)
+            out.extend({**b, "line_h": b["lh"], "n_lines": 1} for b in parts[:lead or len(parts)])
+            if lead:
+                out.extend(_merge_boxes(parts[lead:], screen_w, can_continue, is_entry, known, is_noise))
         merged = out
     for m in merged:
         m.pop("snaps", None)

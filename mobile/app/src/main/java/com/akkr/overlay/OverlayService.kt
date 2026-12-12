@@ -208,6 +208,9 @@ class OverlayService : Service() {
         .getInt(ReaderService.KEY_INTERVAL, ReaderService.DEFAULT_INTERVAL_MS).toLong().coerceIn(200L, 5000L)
 
     private fun step() {
+        // 번역 중이면 게임 중으로 본다: 자동 업데이트가 게임 도중 사전을 받고 바꿔 끼우지 않게 (접근성 방식은 게임 창을 볼 때
+        // ReaderService가 적음. 화면 녹화 방식은 어느 앱인지 모르므로 번역하는 동안 계속)
+        Updater.gameSeenAt = SystemClock.elapsedRealtime()
         // 화면이 멈춰 있으면 새 캡처가 안 올 수 있으므로 마지막 캡처를 다시 쓴다
         val fresh = grab()
         if (fresh != null) {
@@ -255,13 +258,20 @@ class OverlayService : Service() {
             sched.textGone(now)
             return
         }
-        // 화면 전환: 옛 화면에서 늘 움직이던 칸(라이브2D 등)을 새 화면에서도 무시하지 않게, 바쁜 화면 기록도 처음부터
-        // (접근성 방식과 같음. 옛 상자는 1번에서 아래 글자가 바뀐 것으로 치워진다)
-        if (MotionGrid.sceneChanged(prev, thumb)) {
+        // 화면 전환: 띄워 둔 상자를 모두 치우고, 옛 화면에서 늘 움직이던 칸(라이브2D 등)을 새 화면에서도 무시하지 않게
+        // 바쁜 화면 기록도 처음부터 (접근성 방식과 같음). 1번(상자 아래 글자 바뀜)만 믿으면, 뜬 지 0.3초가 안 돼 기준이
+        // 없던 상자는 새 화면을 기준으로 잡아 그 위에 남았다 (12-12 검토)
+        val mask = cellMask(shown.map { it.p.drawn })
+        if (MotionGrid.sceneChanged(prev, thumb, mask)) {
+            if (shown.isNotEmpty()) {
+                Log.d(TAG, "화면 전환: 상자 ${shown.size}개 치움")
+                shown = emptyList()
+                publish()
+            }
             grid.reset()
             sched.reset(now)
         }
-        val moving = grid.changed(prev, thumb, now, cellMask(shown.map { it.p.drawn }))
+        val moving = grid.changed(prev, thumb, now, mask)
         if (!sched.shouldRead(now, moving)) return
 
         // 3. 상자를 띄운 채로 읽고, 상자 자리에서 읽힌 글자는 버린다

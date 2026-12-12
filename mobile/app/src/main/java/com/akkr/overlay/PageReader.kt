@@ -42,8 +42,10 @@ class PageReader(private val matcher: Matcher, private val recruit: Recruit? = n
                 val gap = blk.box.top - u.box.bottom
                 // 문단 상자 안에 통째로 든 줄도 (PC판 _end_of_above와 같음: 같은 줄 조각을 이어 문단 상자가 이 줄까지 덮음,
                 // 한 글자씩 그려지는 스테이지 설명 안의 '发起“梦境通讯”'이 문단 번역 위에 따로 라벨로 떴음)
+                // 이번에 읽은 상자만: 이미 띄운 상자(olds)는 같은 자리에서 다시 읽힌 같은 글이 제 옛 상자 안에 들어
+                // 꼬리(빈 번역)로 바뀌고, 그 빈 상자가 굳어 번역이 사라졌다 (12-12 검토)
                 val pad = blk.lineH * 0.5f
-                val inside = u.box.left - pad <= blk.box.left && blk.box.right <= u.box.right + pad &&
+                val inside = items.any { it === u } && u.box.left - pad <= blk.box.left && blk.box.right <= u.box.right + pad &&
                     u.box.top - pad <= blk.box.top && blk.box.bottom <= u.box.bottom + pad
                 (inside || gap >= -blk.lineH * 0.5f && gap < blk.lineH * 1.5f &&
                     // 윗줄 상자는 OCR이 빼먹은 머리 '……' 폭만큼 오른쪽에서 시작할 수 있다 (아랫줄 '了。'은 줄 맨 앞)
@@ -51,8 +53,10 @@ class PageReader(private val matcher: Matcher, private val recruit: Recruit? = n
             }
             // 짧은 마지막 줄이 사전에 따로 있어도('快点.') 윗줄 문장의 끝이면 꼬리로 본다 (대사가 두 번 번역되지 않게)
             // 따로 찾은 번역이 윗줄 문장 안에 이미 들어 있는 조각이어도('（期间可随时停止技能）') 꼬리로 본다 (두 번 보이지 않게)
+            // 따로 찾은 문장이 윗줄 문장과 같으면 조각이 아니라 같은 글 (PC판 _end_of_above의 z != full)
             val endOfAbove = above != null && (Text.hanCount(blk.text) <= 4 && matcher.isEndOf(blk.text, above.zh) ||
-                hit != null && above.ko.isNotEmpty() && Text.normalize(above.zh).contains(Text.normalize(hit.zh)))
+                hit != null && above.ko.isNotEmpty() && Text.normalize(hit.zh) != Text.normalize(above.zh) &&
+                Text.normalize(above.zh).contains(Text.normalize(hit.zh)))
             if (hit != null) Log.v(TAG, "번역(${hit.how}): ${blk.text} → ${hit.ko.take(30)}")
             if (hit != null && !endOfAbove) {
                 if (hit.how == "prefix" || hit.how == "fuzzy_prefix") prefixRoots[items.size] = mutableListOf(blk.text)

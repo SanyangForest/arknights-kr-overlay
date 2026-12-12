@@ -274,6 +274,12 @@ def boxes_overlap(a, b):
     return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
 
 
+def _inside(outer, inner, pad):
+    """inner 상자가 outer 상자 안에 통째로 드는가 (OCR 상자 끝은 줄마다 몇 px씩 달라 pad만큼 봐줌)."""
+    return (outer[0] - pad <= inner[0] and inner[2] <= outer[2] + pad
+            and outer[1] - pad <= inner[1] and inner[3] <= outer[3] + pad)
+
+
 SHELL_CLASSES = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "NotifyIconOverflowWindow",
                  "TopLevelWindowForOverflowXamlIsland", "#32768"}  # 바탕화면·작업 표시줄·트레이·메뉴
 
@@ -908,8 +914,11 @@ class Worker(threading.Thread):
             if not hit:
                 # 윗줄에서 문장 전체를 이미 번역했으면 줄바꿈된 꼬리는 원문만 가린다
                 # (꼬리 줄도 원래 문장을 이어받아, 그 아래 세 번째 줄도 꼬리로 알아본다)
-                above = next((it for it in items if -m["line_h"] * 0.5 <= box[1] - it["box"][3] < m["line_h"] * 1.5
-                              and it["box"][0] <= box[2] and box[0] <= it["box"][2]
+                # 문단 상자 안에 통째로 든 줄도 (_end_of_above와 같은 자리 조건: 꼬리로 판정만 하고 붙이지 않으면
+                # 화면 낱말장이 그 줄을 따로 라벨로 띄웠음. 폰 PageReader는 붙임)
+                above = next((it for it in items if (-m["line_h"] * 0.5 <= box[1] - it["box"][3] < m["line_h"] * 1.5
+                                                     and it["box"][0] <= box[2] and box[0] <= it["box"][2]
+                                                     or _inside(it["box"], box, m["line_h"] * 0.5))
                               and self.matcher.is_tail_of(m["text"], it["full_zh"])), None)
                 if above is None:
                     above = self._switch_prefix(items, m, box)
@@ -1007,10 +1016,7 @@ class Worker(threading.Thread):
             gap = box[1] - it["box"][3]
             below = (-m["line_h"] * 0.5 <= gap < m["line_h"] * 1.5 and it["box"][0] - m["line_h"] * 2 <= box[2]
                      and box[0] <= it["box"][2])
-            pad = m["line_h"] * 0.5  # OCR 상자 끝은 줄마다 몇 px씩 다름
-            inside = (it["box"][0] - pad <= box[0] and box[2] <= it["box"][2] + pad
-                      and it["box"][1] - pad <= box[1] and box[3] <= it["box"][3] + pad)
-            if not (below or inside):
+            if not (below or _inside(it["box"], box, m["line_h"] * 0.5)):
                 continue
             full = it.get("full_zh") or ""
             if not full or not self.matcher.is_tail_of(text, full):

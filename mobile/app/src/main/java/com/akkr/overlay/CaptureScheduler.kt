@@ -161,8 +161,11 @@ class MotionGrid(size: Int) {
         private const val DIFF = 12f          // 칸 밝기가 이만큼 바뀌면 움직임
 
         /** 화면 대부분(60% 넘게)이 크게 바뀌었나 (늘 움직이는 칸도 포함해서 잼, PC판 SCENE_FRACTION과 같은 기준). */
-        fun sceneChanged(a: FloatArray, b: FloatArray): Boolean =
-            a.indices.count { abs(a[it] - b[it]) > 25f } > a.size * 0.6f
+        fun sceneChanged(a: FloatArray, b: FloatArray, mask: BooleanArray? = null): Boolean {
+            // mask: 세지 않을 칸 (화면 녹화 방식의 우리 상자 자리: 상자가 뜨고 지는 것은 화면 전환이 아님)
+            val cells = a.indices.filter { mask == null || !mask[it] }
+            return cells.isNotEmpty() && cells.count { abs(a[it] - b[it]) > 25f } > cells.size * 0.6f
+        }
     }
 
     private val m = FloatArray(size)

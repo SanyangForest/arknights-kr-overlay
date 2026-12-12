@@ -198,12 +198,30 @@ fun mergeLines(lines: List<OcrLine>, screenW: Int, m: Matcher): List<Block> {
  */
 private fun settle(u: Block, screenW: Int, m: Matcher): List<Block> {
     if (u.parts.size == 1 || m.lookup(u.text) != null) return listOf(u)
+    // 남길 앞부분 후보: 가장 긴 PREFIX_LONGEST개와, 그보다 짧으면 문장 끝에서 끊긴 것만, 모두 PREFIX_TRIES개까지
+    // (PC판 layout.py와 같음). 모든 앞부분을 찾아보고 남은 줄로 되풀이하면 사전에 없는 넓은 줄 20개에 찾기 190번이 들었다
+    var tries = 0
     for (k in u.parts.size - 1 downTo 2) {
         val p = u.prefix(k)
+        val end = p.text.trimEnd().lastOrNull()
+        if (u.parts.size - 1 - k >= PREFIX_LONGEST && (end == null || end !in SENT_END)) continue
         if (m.lookup(p.text) != null) return listOf(p) + mergeLines(u.parts.drop(k), screenW, m)
+        if (++tries >= PREFIX_TRIES) break
     }
-    return listOf(Block(u.parts[0])) + mergeLines(u.parts.drop(1), screenW, m)
+    // 위에 따로인 줄이 붙었을 수 있다 (PC판 녹화 424): 위 줄 1~LEAD_MAX개를 떼고 남은 줄 전체가 찾히면 그것만 다시 합침.
+    // 그래도 못 찾으면 낱낱이
+    for (j in 1..minOf(LEAD_MAX, u.parts.size - 2)) {
+        if (m.lookup(u.parts.drop(j).joinToString("") { it.text }) != null) {
+            return u.parts.take(j).map { Block(it) } + mergeLines(u.parts.drop(j), screenW, m)
+        }
+    }
+    return u.parts.map { Block(it) }
 }
+
+private const val SENT_END = "。！？!?…」』”；;"
+private const val PREFIX_LONGEST = 8
+private const val PREFIX_TRIES = 12
+private const val LEAD_MAX = 3
 
 /** a 끝과 b 앞이 둘 다 숫자인가 (이으면 '108' + '1.2倍' → '1081.2倍'처럼 다른 수가 됨, PC판 digits_touch). */
 fun digitsTouch(a: String, b: String): Boolean {
