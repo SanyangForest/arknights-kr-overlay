@@ -299,8 +299,10 @@ class ScreenMemory:
             it["mem_crop"] = crop  # 오버레이가 이 상자를 확인할 때 쓸 글자 그림 (지금 화면 것이 아니라 기억한 것)
             e["seen"] = now
             found.append((score, it))
-        # 같은 자리에 둘 이상 맞으면 더 닮은 쪽
-        found.sort(key=lambda t: -t[0])
+        # 같은 자리에 둘 이상 맞으면 더 긴 글, 길이가 같으면 더 닮은 쪽.
+        # 조각('想夜')과 온전한 글('惊奇幻想夜')이 둘 다 맞으면 긴 글자 그림까지 맞은 온전한 글이 실제로 있는 것
+        # (점수만 보면 작은 조각이 이겨 번역이 좁은 상자에 작게 눌렸음)
+        found.sort(key=lambda t: (-len(t[1].get("zh", "")), -t[0]))
         out = []
         for score, it in found:
             if any(_overlap(it["box"], o["box"]) > 0.5 for o in out):

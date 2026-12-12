@@ -903,6 +903,8 @@ class Worker(threading.Thread):
                     for it in items):
                 # 윗줄 문장의 끝이 줄바꿈된 것 ('…最多可携带干员1' + '1人'): 숫자 문구('1명')로 따로 번역하지 않고 꼬리로
                 hit = None
+            if hit and self._end_of_above(items, m, box, hit):
+                hit = None
             if not hit:
                 # 윗줄에서 문장 전체를 이미 번역했으면 줄바꿈된 꼬리는 원문만 가린다
                 # (꼬리 줄도 원래 문장을 이어받아, 그 아래 세 번째 줄도 꼬리로 알아본다)
@@ -920,9 +922,19 @@ class Worker(threading.Thread):
                     # 꼬리 줄 자리는 원문만 지우고 비므로, 문장 전체 번역이 그 자리까지 쓰게 한다.
                     # 예전에는 꼬리 줄을 다른 글자로 보고 피해서, 첫 줄 자리에 문단 전체를 아주 작게 눌러 담았음 (스테이지 설명)
                     root = items[root_i]
-                    rx0, ry0 = root["box"][:2]
+                    rx0, ry0, rx1, _ = root["box"]
                     aw, ah = root["avail"]
-                    root["avail"] = (max(aw, box[2] - rx0), max(ah, box[3] - ry0))
+                    # 문단은 원문처럼 여러 줄로 접는다: 원문 줄 수(n_lines)와 단 폭을 적어 두고, 왼쪽으로 비켜서지 않음.
+                    # 첫 줄 상자로만 재면 1줄이라 옆 빈 공간으로 한 줄로 길게 펴져 원문 단 밖까지 나갔음 (스토리 소개문)
+                    c0, c1 = root.get("col", (rx0, rx1))
+                    root["col"] = (min(c0, box[0]), max(c1, box[2]))
+                    root["n_lines"] = root.get("n_lines", 1) + 1
+                    # 폭은 원문 단까지 (1.2배까지 넓혀 봐도 글자는 거의 같고 단 밖으로만 나갔음: 녹화 session9·app 54)
+                    col_w = root["col"][1] - rx0 + int(m["line_h"] * 0.5)
+                    below = free_space(box, all_boxes, w, h)[1]  # 마지막 꼬리 줄 아래 빈 공간 (한국어가 더 길어 줄이 늘 때)
+                    root["avail"] = (min(max(aw, box[2] - rx0), col_w), max(ah, box[3] - ry0, box[1] + below - ry0))
+                    root["room_l"] = 0
+                    self._refill_root(items, root_i)
                 elif key and key in self.matcher.table:
                     # 잘리거나 가려져 일부만 읽힌 글: 이 화면에 나오는 문구 중 하나로 정해지면 그 번역 ('造站' → 制造站)
                     zh, ko = self.matcher.table[key]
@@ -963,6 +975,49 @@ class Worker(threading.Thread):
                           "line_h": max(20, int(h * 0.03)), "vertical": False, "zh": "", "full_zh": "", "ko": title,
                           "rows": [], "title": title, "screen": (w, h), "avail": (w - 20, h), "bg": (18, 20, 26), "fg": None})
         return items, lines
+
+    def _refill_root(self, items, root_i):
+        """앞부분만 보고 고른 문단 첫 줄의 번역에 '?'가 있으면, 꼬리 줄까지 이은 글로 다시 찾아 화면에 보이는 숫자로 채운다.
+
+        첫 줄 '…【迅捷】【灵巧】层数+'만으로는 '+1/2层' 중 어느 것인지 몰라 '+?(라운드당 최대 ?중첩)'으로 나왔는데,
+        꼬리 줄 '（每回合至多叠加4层）'에 숫자가 보인다.
+        """
+        root = items[root_i]
+        if root["how"] not in ("prefix", "fuzzy_prefix", "number") or "?" not in root["ko"]:
+            return
+        tails = [t for t in items if t.get("root_i") == root_i]
+        hit = self.lookup(root["zh"] + "".join(t["zh"] for t in tails))
+        if not hit or hit[0] in ("split", "segment") or hit[2].count("?") >= root["ko"].count("?"):
+            return
+        root["ko"], root["full_zh"] = hit[2], hit[1]
+        for t in tails:
+            t["full_zh"] = hit[1]
+
+    def _end_of_above(self, items, m, box, hit):
+        """이 줄에 따로 찾은 번역이 있어도 윗줄 문단의 꼬리로 볼 것인가 (폰 PageReader의 endOfAbove).
+
+        - 4한자 이하의 짧은 줄이 윗줄 문장의 끝 ('快点。'): 대사가 두 번 번역되지 않게
+        - 따로 찾은 문장이 윗줄 문장 안에 이미 들어 있는 조각 ('一定生命值' → 'HP', '我方单位的技力恢复速度降低')
+        윗줄은 자기 글이 문장 전체보다 짧은 문단 첫 줄(또는 그 꼬리)일 때만: 따로 있는 라벨을 삼키지 않게.
+        """
+        text = m["text"]
+        for it in items:
+            gap = box[1] - it["box"][3]
+            if not (-m["line_h"] * 0.5 <= gap < m["line_h"] * 1.5 and it["box"][0] - m["line_h"] * 2 <= box[2]
+                    and box[0] <= it["box"][2]):
+                continue
+            full = it.get("full_zh") or ""
+            if not full or not self.matcher.is_tail_of(text, full):
+                continue
+            root = items[it.get("root_i", items.index(it))]
+            if len(normalize(root["zh"])) >= len(normalize(full)):
+                continue  # 윗줄은 한 줄로 끝난 문장
+            if len(HAN.findall(text)) <= 4 and self.matcher.is_end_of(text, full):
+                return True
+            z = normalize(hit[1])
+            if len(HAN.findall(z)) >= 2 and z != normalize(full) and z in normalize(full):
+                return True
+        return False
 
     def _switch_prefix(self, items, m, box):
         """윗줄이 앞부분만 보고 고른 문장(prefix)인데 이 줄이 그 문장의 꼬리가 아니면, 앞부분이 같은 다른 문장을 찾아 바꾼다.
@@ -1010,6 +1065,7 @@ class Worker(threading.Thread):
         done = {i for i, g in got.items() if g["kind"] == "name"}
         content_w = min(w, h * 16 / 9)  # 게임 창이 16:9보다 넓으면 양옆은 검은 띠
         for unit, idxs in groups.items():
+            idxs = self._story_cluster(idxs, boxes, lines, got)
             main = [i for i in idxs if got[i]["kind"] != "part"]
             if not main:
                 continue  # 다른 대사 안에 우연히 든 글('好的')만 맞은 것: 사전 쪽에 맡김
@@ -1018,7 +1074,9 @@ class Worker(threading.Thread):
             box = tuple(f(boxes[i][k] for i in idxs) for k, f in enumerate((min, min, max, max)))
             line_h = max(lines[i]["line_h"] for i in idxs)
             first = lines[idxs[0]]["text"]
-            if g["ukind"] in ("dialog", "multiline", "narration"):
+            # 전투 중 팝업 대사(popupdialog)도 한 줄 폭이 대사창과 비슷하다 (0.53~0.55w): 글자가 나오는 동안 첫 두 글자
+            # 상자('史都' 79px)에 대사 전체가 15줄 세로 기둥으로 그려지던 것
+            if g["ukind"] in ("dialog", "multiline", "narration", "popupdialog"):
                 box = self.story.full_box(unit, box, line_h, first, g["zh"], content_w * 0.57, (w, h))
             others = [b for j, b in enumerate(boxes) if j not in idxs]
             text = "".join(lines[i]["text"] for i in idxs)
@@ -1026,6 +1084,35 @@ class Worker(threading.Thread):
                                    avail=free_space(box, others, w, h), full_zh=g["zh"]))
             done |= set(idxs)
         return done
+
+    @staticmethod
+    def _story_cluster(idxs, boxes, lines, got):
+        """같은 대사(unit)로 잡힌 줄들 중 화면에서 한 덩어리로 붙어 있는 것만 (가장 많이 읽힌 덩어리).
+
+        다음 팝업 대사의 첫 두 글자('自走')가 앞 대사의 머리(head)로 잡혀, 떨어진 두 팝업을 덮는 큰 상자가 생기고
+        번역이 '…'로 잘렸다. 세로로 1.5줄 안에 붙어 있고 왼쪽 또는 가운데가 맞는 줄만 같은 덩어리로 본다.
+        나머지 줄은 처리하지 않은 채로 두어 사전 쪽에 맡긴다.
+        """
+        if len(idxs) < 2:
+            return idxs
+        order = sorted(idxs, key=lambda i: (boxes[i][1], boxes[i][0]))
+        clusters = [[order[0]]]
+        for i in order[1:]:
+            prev = boxes[clusters[-1][-1]]
+            b = boxes[i]
+            lh = max(lines[i]["line_h"], lines[clusters[-1][-1]]["line_h"])
+            near = b[1] - prev[3] < lh * 1.5
+            aligned = abs(b[0] - prev[0]) <= lh * 2 or abs((b[0] + b[2]) - (prev[0] + prev[2])) <= lh * 4
+            if near and aligned:
+                clusters[-1].append(i)
+            else:
+                clusters.append([i])
+        if len(clusters) == 1:
+            return idxs
+
+        def weight(c):
+            return sum(len(lines[i]["text"]) for i in c if got[i]["kind"] != "part")
+        return max(clusters, key=weight)
 
     def record(self, result, arr):
         """오퍼레이터 목록·창고 화면이면 보이는 오퍼레이터·아이템을 기록한다 (사용자가 직접 넘기는 동안 저절로).

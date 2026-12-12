@@ -104,11 +104,12 @@ def base_size(line_h, font_for, ink=None, multi=False):
     return max(MIN_SIZE, int(round(size * SCALE)))
 
 
-def layout(text, box, line_h, avail_w, avail_h, font_for, vertical=False, ink=None, room_l=None):
+def layout(text, box, line_h, avail_w, avail_h, font_for, vertical=False, ink=None, room_l=None, n_lines=None):
     """(글자 크기, 줄 목록)을 고른다. font_for(size)는 measure 가능한 폰트를 돌려준다.
 
     avail_w: 쓸 수 있는 폭 (원문 왼쪽 끝부터 오른쪽 빈 공간까지 + 왼쪽으로 비켜설 수 있는 폭 room_l).
     room_l: 둘레 배경이 이어지는 만큼을 재서 avail을 정한 항목이면 왼쪽 여유 폭, 재지 않았으면 None (render.fit_item이 넘김).
+    n_lines: 원문 줄 수를 따로 아는 경우 (줄바꿈 꼬리 줄을 붙인 문단 첫 줄: 상자는 첫 줄 하나지만 원문은 여러 줄).
     vertical: 원문이 세로쓰기(홈의 '干/员' 같은 큰 메뉴 글자). 한국어는 가로로 눕혀
     원문 한 글자 크기로 쓰고, 오른쪽 빈 공간까지 펼친다 (좁은 폭에 세로로 쌓으면 '오퍼/레이/터'처럼 됨).
     """
@@ -137,7 +138,9 @@ def layout(text, box, line_h, avail_w, avail_h, font_for, vertical=False, ink=No
             if len(lines) <= 2 and len(lines) * f.metrics("linespace") <= max(bh, avail_h):
                 return size, lines
         return sizes[-1], wrap(text, font_for(sizes[-1]).measure, width)[:2]
-    n_lines = max(1, round(bh / max(line_h, 1)))
+    # 꼬리 줄이 붙은 문단은 원문 줄 수만큼 접어 쓴다: 첫 줄 상자로만 세면 1줄이라, 옆 빈 공간으로 한 줄로 길게 펴서
+    # 원문 단 밖(왼쪽 목록·화면 끝)까지 나갔음
+    n_lines = n_lines or max(1, round(bh / max(line_h, 1)))
     label = n_lines == 1 and bw < 400  # 한 줄짜리 짧은 라벨 (버튼·이름·탭)
     # 짧은 라벨은 한 단어가 글자 단위로 끊기지 않게('먼슬리카/드') 더 작게까지 줄여 본다
     min_scale = (0.4 if " " not in text else 0.5) if label else MIN_SCALE

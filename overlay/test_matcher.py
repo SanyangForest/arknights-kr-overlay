@@ -140,6 +140,36 @@ def main():
     fp = m._fuzzy_prefix("【阿戈尔】盟约每叠加10层，使自身及周围四格")
     check("_fuzzy_prefix: (점수, 키, 테이블, 동점) 모양", fp is None or len(fp) == 4, str(fp and (fp[0], fp[3])))
 
+    # 10) 숫자는 순서가 아니라 값으로 짝지음 (한국어 어순이 달라 '1회'와 '25%'가 자리를 바꿨음)
+    hit, ko = ko_of("携带者每次造成伤害时，额外造成2次相当于自身攻击力30%的法术伤害")
+    check("값으로 짝짓기: '30%에 해당하는 … 2회'", "30%에 해당" in ko and "2회" in ko, shown(hit))
+    hit, ko = ko_of("携带者每次造成伤害时，额外造成1次相当于自身攻击力2")
+    check("줄 끝에서 잘린 '2'(사전 25%)는 값으로 쓰지 않음", "1회" in ko and "2회" not in ko and "공격력의 2" not in ko,
+          shown(hit))
+    hit, ko = ko_of("首次受到伤害后获得隐匿，持续1")
+    check("잘린 '持续1'을 '1초'로 단정하지 않음", "1초" not in ko, shown(hit))
+    # 앞 숫자가 가려 안 보이면 뒤 숫자를 첫 자리에 넣지 않음 (앞뒤 글자로 짝짓기)
+    hit, ko = ko_of("<战斗中>每次开启技能时使已激活的【迅捷】【灵巧】层数+（每回合至多叠加4层）")
+    check("'层数+（…叠加4层）': 4는 최대 중첩 자리", "최대 4" in ko and "+4" not in ko, shown(hit))
+    hit, ko = ko_of("2026/11/07 03:59剩余10天")
+    check("붙은 날짜·시각 '0703'을 한 숫자로 보지 않음", "2026/11/07 03:59" in ko and "10일" in ko, shown(hit))
+    hit, ko = ko_of("【沙洲梦魔】被动效果：获得3名【萨尔贡】干员后使当前调查看度中心升级消耗资金-3（当前进度0/3），调度中心每个等级至多生效1次")
+    check("'{@tag}' 자리에 숫자를 넣지 않음 (-30 아님)", "-30" not in ko and "-3" in ko and "최대 1회" in ko, shown(hit))
+
+    # 11) 박사 이름을 모를 때 (배포판 첫 실행): '{@nickname} 박사' → '박사', 'Dr.{@nickname}' → '박사' (폰과 같음)
+    from matcher import with_nickname
+    check("이름 없음: '{@nickname} 박사' → '박사'", with_nickname("{@nickname} 박사, 안녕.", "") == "박사, 안녕.")
+    check("이름 없음: 'Dr.{@nickname}' → '박사'", with_nickname("Dr.{@nickname}, 나는 여기 있어.", None) == "박사, 나는 여기 있어.")
+    check("이름 있음: 그대로 넣음", with_nickname("{@nickname} 박사", "TESTDOC") == "TESTDOC 박사")
+    saved, m.nickname = m.nickname, None
+    try:
+        zh = next(zh for zh, ko in m.table.values() if ko.startswith("{@nickname} 박사") and len(zh) > 12)
+        hit, ko = ko_of(zh)
+        check("이름 없음: 사전 대사에 '박사 박사'가 없음", bool(ko) and "박사 박사" not in ko and "{@nickname}" not in ko,
+              ko[:40])
+    finally:
+        m.nickname = saved
+
     print()
     if FAILS:
         print(f"실패 {len(FAILS)}개: " + ", ".join(FAILS))

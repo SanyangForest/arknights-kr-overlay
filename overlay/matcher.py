@@ -21,6 +21,7 @@ import csv
 from array import array
 import io
 import datetime
+import difflib
 import json
 import re
 from collections import Counter
@@ -39,6 +40,9 @@ HAN_WORD = re.compile(r"[一-鿿]+")
 TAG = re.compile(r"<[@$/][^<>]{0,40}>|</?color[^<>]{0,20}>|</?[ib]>|</>")
 PLACEHOLDER = re.compile(r"\{[^{}]*\}")
 NUMBER = re.compile(r"\d+(?:\.\d+)?%?")
+# 사전 원문의 숫자·변수 자리 ({atk:0%}, {0}, 25%)
+TOKEN = re.compile(r"\{[^{}]*\}|\d+(?:\.\d+)?%?")
+GAME_SLOT = re.compile(r"\{@[^{}]*\}")  # 게임이 글을 넣는 자리 ({@tag}, {@nickname}): 숫자 자리가 아님
 DIGITS = re.compile(r"\d+")
 # OCR이 헷갈리기 쉬운 문장부호를 통일
 PUNCT = str.maketrans({"…": ".", "·": ".", "，": ",", "。": ".", "！": "!", "？": "?", "：": ":", "；": ";",
@@ -116,6 +120,8 @@ EXPIRE = re.compile(r"(\d{4})-(\d{1,2})-(\d{2,})日后过期")
 # 폰(ML Kit)은 옆의 남은 날수까지 한 줄로 읽음 ('…03:59剩余17天', 剩이나 날수가 빠지기도 함), 束을 東으로 읽기도 함
 DATE_TIME = re.compile(r"(\d{4}/\d{1,2}/\d{2})(\d{2}:\d{2})")
 # 번역 결과에서 날짜와 시각이 붙은 것 ('만료 시간 2026/11/2303:59'): OCR이 사이 공백을 빼먹음
+# 화면 글에서 날짜·시각이 붙은 것 (연도 앞자리가 잘린 '6/11/2903:59'도)
+Q_DATETIME_GLUED = re.compile(r"(\d{1,4}/\d{1,2}/\d{2})(\d{2}:\d{2})")
 DATETIME_GLUED = re.compile(r"(\d{4}[/-]\d{1,2}[/-]\d{2})(\d{2}:\d{2})")
 # '+'/'-' 뒤 숫자의 '%'를 '9'로 읽은 자리 ('+259' = '+25%'). 뒤에 숫자가 이어지지 않는 9만.
 # 뒤에 '%'가 이미 있으면 9는 진짜 숫자 ('+29%'를 '+2%%'로 바꿔 '+2%'가 나왔음)
@@ -132,7 +138,8 @@ CLASS_KO = {"先锋": "뱅가드", "近卫": "가드", "重装": "디펜더", "�
 CLASS_NAME = re.compile(rf"^({'|'.join(CLASS_KO)})(之|A|Δ|△|图)?(.{{1,12}})$")
 CLASS_LOOSE = re.compile(r"^([一-鿿]{2})(之|A|Δ|△|图)?([一-鿿]{1,12})$")
 # 라벨 뒤 쉼표·점을 같이 읽기도 함 ('作战结束时间，2026/11/2203:59': 앞부분 맞추기로 '2026/11/2203'만 남았음)
-END_TIME = re.compile(r"(作战)?结[束東]时间[:,，\-_.]?(\d{4})/(\d{1,2})/(\d{2})[.\s]?(\d{2}):?(\d{2})(?:剩?余(\d*)天?)?\W*")
+# 라벨 뒤 ':'를 OCR이 '1'로 읽기도 함 ('作战结束时间12026/11/2203:59')
+END_TIME = re.compile(r"(作战)?结[束東]时间[:,，\-_.1]?(\d{4})/(\d{1,2})/(\d{2})[.\s]?(\d{2}):?(\d{2})(?:剩?余(\d*)天?)?\W*")
 MAIL_COUNT = re.compile(r"\d+/\d+[天未]")
 # 우편 보관 기간으로 흔한 날수
 MAIL_VALIDITY = (7, 10, 14, 15, 30, 60, 90, 180, 365)
@@ -263,6 +270,20 @@ def negation_differs(a, b):
         if not near:
             return True
     return False
+
+
+NICK_BEFORE_TITLE = re.compile(r"\{@nickname\}\s*(?=박사)")
+NICK_DR = re.compile(r"Dr\.\s?\{@nickname\}")
+
+
+def with_nickname(ko, nickname):
+    """번역의 박사 이름 자리. 이름을 모르면 '박사'로 (폰 Matcher.withNickname과 같음).
+
+    한섭 대사는 대개 '{@nickname} 박사'라 이름만 빼고('박사 박사'가 되지 않게), 'Dr.{@nickname}'은 통째로 '박사'.
+    """
+    if nickname:
+        return ko.replace("{@nickname}", nickname)
+    return NICK_DR.sub("박사", NICK_BEFORE_TITLE.sub("", ko)).replace("{@nickname}", "박사")
 
 
 def same_numbers(want, got):
@@ -612,7 +633,7 @@ class Matcher:
                 # 뒤 문장의 숫자가 번역에서 사라지면 쓰지 않는다 ('获得1资金'이 '획득 자금', '等级16本局信息'이 '레벨 정보 확인'으로
                 # 나왔음: 숫자를 아이콘으로 보고 뗌). 이때는 숫자를 그대로 두는 덩어리 번역으로 넘어간다
                 # 단, '%'를 '9'로 읽은 줄('攻击力+259' = +25%)은 같은 교정을 거친 숫자로 견준다 (안 하면 덩어리 번역이 +259를 그대로 냄)
-                if hit and not same_numbers(rest, hit[2]) and not same_numbers(PERCENT_AS_9.sub(r"%", rest), hit[2]):
+                if hit and not same_numbers(rest, hit[2]) and not same_numbers(PERCENT_AS_9.sub(r"\1%", rest), hit[2]):
                     continue
                 if hit:  # 원문 칸에는 뒤 문장의 사전 원문 (줄바꿈된 꼬리 판단에 씀)
                     return "split", hit[1], f"{display(self.table[head][1])} {hit[2]}", hit[3]
@@ -648,6 +669,13 @@ class Matcher:
         # 꼬리의 한자 덩어리는 문장에 그대로 있어야 한다. OCR 오타는 세 글자 이상 덩어리에서 한 글자까지만 봐준다
         # ('颧外…' ↔ '额外…'). 꼬리가 아니면 overlay.py의 _switch_prefix가 앞부분이 같은 다른 문장을 다시 고른다
         return all(Matcher._word_in(w, sfull) for w in HAN_WORD.findall(sq))
+
+    @staticmethod
+    def is_end_of(text, zh_full):
+        """짧은 줄 text가 윗줄 문장(zh_full)의 끝인가 ('快点。'): 사전에 따로 있어도 꼬리로 보려고 (폰 Matcher.isEndOf와 같음)."""
+        q = normalize(text).rstrip(".!?\"")
+        full = normalize(zh_full).rstrip(".!?\"")
+        return bool(HAN.search(q)) and len(full) > len(q) + 6 and full.endswith(q)
 
     @staticmethod
     def _word_in(word, full):
@@ -852,15 +880,27 @@ class Matcher:
             after = q[m.end()] if m.end() < len(q) else ""
             return (before and before in ":/-") or (after and after in ":/") or "." in m.group()
 
+        # 날짜와 시각이 붙은 것('2026/11/0703:59')은 떼어 둔다: 한 숫자 '0703'으로 세면 뒤 자리가 모두 밀림
+        q = Q_DATETIME_GLUED.sub(r"\1 \2", q)
         matches = list(NUMBER.finditer(q))
         values = [m.group() if keep_zero(m) else (m.group().lstrip("0") or "0") for m in matches]
         plain_zh = TAG.sub("", zh)
-        tokens = re.findall(r"\{[^{}]*\}|\d+(?:\.\d+)?%?", plain_zh)
+        spans = list(TOKEN.finditer(plain_zh))
+        tokens = [t.group() for t in spans]
+        # 원문의 숫자·변수 자리마다 화면의 몇 번째 숫자인지: 앞뒤 글자로 맞춘다 (순서대로 짝지으면, 앞 숫자가 아이콘에
+        # 가려 안 보일 때 '层数+（每回合至多叠加4层）'의 4가 첫 자리 '+4'로 들어갔음).
+        # '{@tag}'·'{@nickname}'처럼 게임이 글을 넣는 자리는 숫자가 아니므로 짝짓지 않는다
+        num_i = [i for i, t in enumerate(tokens) if not t.startswith("{@")]
+        q_at = [None] * len(tokens)
+        for i, j in zip(num_i, self._align_numbers(plain_zh, [spans[i] for i in num_i], q, matches)):
+            q_at[i] = j
+        # '{@tag}'에 게임이 넣는 진행도 ('-3（当前进度0/3）'): 화면의 괄호 숫자만 옮긴다
+        progress = re.search(r"[(（][^()（）]*?(\d+/\d+)[)）]", q)
         named, named_at = {}, {}
-        for i, (tok, val) in enumerate(zip(tokens, values)):
-            if tok.startswith("{"):
-                named[tok] = val
-                named_at[tok] = i
+        for i, tok in enumerate(tokens):
+            if tok.startswith("{") and q_at[i] is not None:
+                named[tok] = values[q_at[i]]
+                named_at[tok] = q_at[i]
         # 한섭은 변수에 단위까지 넣어 쓰기도 함: 중섭 '{0}天后开放' / 한섭 '{0} 후 개방' (게임이 {0}에 '1일'을 넣음).
         # 화면에서 읽은 건 숫자뿐이므로, 원문 변수 뒤의 단위가 번역 틀에 없으면 한국어 단위를 붙인다
         units = sorted(UNITS, key=len, reverse=True)
@@ -879,6 +919,8 @@ class Matcher:
             tok = m.group()
             if tok == "{@nickname}":  # 박사 이름은 lookup()이 넣는다
                 return tok
+            if tok.startswith("{@"):
+                return f"({progress.group(1)})" if progress and tok == "{@tag}" else ""
             val = named.get(tok, "?")
             unit = unit_after.get(tok)
             # 번역 틀에서 변수 바로 뒤에 한글이 붙어 있으면('{0}초간', '{0}명') 이미 단위가 있는 것
@@ -888,25 +930,85 @@ class Matcher:
             return val
 
         out = PLACEHOLDER.sub(put, ko)
-        # 원문에 그대로 쓰인 숫자가 화면과 다르면(같은 틀의 다른 수치) 순서대로 바꿈
-        literal_zh = [t for t in tokens if not t.startswith("{")]
-        seen = [(t, v) for t, v in zip(tokens, values) if not t.startswith("{")]
-        literal_q = [v for _, v in seen]
-        differs = [t for t, _ in seen] != literal_q  # 화면에 보이는 만큼의 숫자가 원문과 다름
+        # 원문에 그대로 쓰인 숫자가 화면과 다르면(같은 틀의 다른 수치) 화면 값으로 바꿈
+        lit = [i for i, t in enumerate(tokens) if not t.startswith("{")]
+        literal_zh = [tokens[i] for i in lit]
+        literal_q = [values[q_at[i]] if q_at[i] is not None else None for i in lit]  # 안 보이는 자리는 None
+        # 줄 끝에서 잘린 숫자 ('…自身攻击力2' ↔ 사전 '…攻击力25%的法术伤害'): 화면 값이 아니라 안 보이는 값.
+        # 같은 틀의 문장이 하나뿐이면 사전 값이 곧 그 값이고, 여럿이면 모름('?')
+        last = len(matches) - 1
+        if last >= 0 and matches[last].end() == len(q.rstrip()):
+            j = next((j for j, i in enumerate(lit) if q_at[lit[j]] == last), None)
+            if j is not None:
+                z, v = literal_zh[j], literal_q[j]
+                if z != v and z.startswith(v) and HAN.search(plain_zh[spans[lit[j]].end():]):
+                    literal_q[j] = None if skeleton(zh) in self.skel_multi or ambiguous else z
+        visible = [v for v in literal_q if v is not None]
+        # 화면에 보이는 숫자가 원문과 다름
+        differs = any(v is not None and v != z for z, v in zip(literal_zh, literal_q))
         n_out = len(NUMBER.findall(out))
-        if differs and len(literal_zh) == len(literal_q) == n_out:
-            it = iter(literal_q)
-            out = NUMBER.sub(lambda m: next(it), out)
+        if differs and len(visible) == len(literal_zh) == n_out:
+            out = self._renumber(out, literal_zh, literal_q)
         elif ((differs or ambiguous or skeleton(zh) in self.skel_multi) and (not strict or ambiguous)
-              and len(literal_q) < len(literal_zh) == n_out):
-            # 앞부분만 보이는 문장 ('攻击力+25%，攻击速度' ↔ 사전 '攻击力+4%，攻击速度+4', 재능 잠재 단계별 문장):
-            # 보이는 숫자는 화면 값, 안 보이는 뒤 숫자는 단계마다 다를 수 있으므로 '?'.
+              and len(visible) < len(literal_zh) == n_out):
+            # 일부만 보이는 문장 ('攻击力+25%，攻击速度' ↔ 사전 '攻击力+4%，攻击速度+4', 재능 잠재 단계별 문장):
+            # 보이는 숫자는 화면 값, 안 보이는 숫자는 단계마다 다를 수 있으므로 '?'.
             # strict여도 숫자만 다른 후보가 여럿(ambiguous)이면 같은 방식 (어느 후보의 숫자도 고르지 않음)
-            it = iter(literal_q)
-            out = NUMBER.sub(lambda m: next(it, None) or "?" + ("%" if m.group().endswith("%") else ""), out)
+            out = self._renumber(out, literal_zh, literal_q)
         elif differs and strict:
             return None
         return out
+
+    @staticmethod
+    def _align_numbers(plain_zh, spans, q, matches):
+        """원문 숫자·변수 자리(spans)마다 짝이 되는 화면 숫자(matches)의 번호, 없으면 None.
+
+        숫자를 표시로 바꾼 두 글을 글자 단위로 맞춰(difflib) 같은 자리에 온 표시끼리 짝짓는다. 화면 숫자 중
+        순서대로 짝지을 때보다 적게 맞으면(OCR이 글을 많이 망가뜨림) 예전처럼 순서대로.
+        """
+        def marked(s, ms):
+            parts, last = [], 0
+            for t in ms:
+                parts.append(normalize(GAME_SLOT.sub("", s[last:t.start()])))
+                last = t.end()
+            parts.append(normalize(GAME_SLOT.sub("", s[last:])))
+            return "\0".join(parts)
+
+        in_order = [i if i < len(matches) else None for i in range(len(spans))]
+        if not spans or not matches:
+            return in_order
+        zs, qs = marked(plain_zh, spans), marked(q, matches)
+        z_no = {k: n for n, k in enumerate(k for k, c in enumerate(zs) if c == "\0")}
+        q_no = {k: n for n, k in enumerate(k for k, c in enumerate(qs) if c == "\0")}
+        at = [None] * len(spans)
+        for a, b, size in difflib.SequenceMatcher(None, zs, qs, autojunk=False).get_matching_blocks():
+            for k in range(size):
+                if zs[a + k] == "\0":
+                    at[z_no[a + k]] = q_no[b + k]
+        if sum(x is not None for x in at) < min(len(spans), len(matches)):
+            return in_order
+        return at
+
+    @staticmethod
+    def _renumber(out, zh_nums, q_nums):
+        """번역문 out의 숫자를 화면 값으로 바꾼다. q_nums는 zh_nums 자리마다 화면 값, 안 보이는 자리는 None('?').
+
+        한국어는 어순이 달라 숫자 순서도 다르다 ('额外造成1次相当于攻击力25%' → '공격력의 25%에 해당하는 … 1회').
+        그래서 순서가 아니라 값으로 짝짓는다: 사전 원문의 값 → 화면 값. 원문에 같은 값이 두 번 있는데 화면 값이 다르거나,
+        번역문의 숫자가 원문 숫자와 다르면(번역이 수치를 바꿔 씀) 값으로 짝지을 수 없어 예전처럼 순서대로.
+        """
+        def unknown(tok):
+            return "?" + ("%" if tok.endswith("%") else "")
+
+        table = {}
+        for z, v in zip(zh_nums, q_nums):
+            if table.setdefault(z, v) != v:
+                table = None
+                break
+        if table is not None and sorted(NUMBER.findall(out)) == sorted(zh_nums):
+            return NUMBER.sub(lambda m: table[m.group()] or unknown(m.group()), out)
+        it = iter(q_nums)
+        return NUMBER.sub(lambda m: next(it, None) or unknown(m.group()), out)
 
     @staticmethod
     def _pick_among(cands, table, qlen):
@@ -1099,7 +1201,7 @@ class Matcher:
             hit = self._lookup(m.group(), None)
             if hit and hit[0] in BRACKET_OK:
                 spans[str(len(spans))] = display(hit[2])
-                return f"{len(spans) - 1}"
+                return f"\x01{len(spans) - 1}\x02"
             return m.group()
         if not hasattr(self, "_in_span"):
             self._in_span = False
@@ -1151,7 +1253,7 @@ class Matcher:
                 ko += " "
             ko += part
         for k, v in spans.items():
-            ko = ko.replace(f"{k}", f" {v} ")
+            ko = ko.replace(f"\x01{k}\x02", f" {v} ")
         return "segment", orig, re.sub(r"\s+", " ", ko).strip(), 100
 
     @staticmethod
@@ -1206,7 +1308,7 @@ class Matcher:
         if hit and DATETIME_GLUED.search(hit[2]):
             hit = (hit[0], hit[1], DATETIME_GLUED.sub(r"\1 \2", hit[2]), hit[3])
         if hit and "{@nickname}" in hit[2]:
-            hit = (hit[0], hit[1], hit[2].replace("{@nickname}", self.nickname or "박사"), hit[3])
+            hit = (hit[0], hit[1], with_nickname(hit[2], self.nickname), hit[3])
         # OCR이 날짜와 시각 사이 공백을 빼먹어 번역에 '2026/11/2303:59'처럼 붙어 나온 것을 띄운다
         if hit and DATE_TIME.search(hit[2]):
             hit = (hit[0], hit[1], DATE_TIME.sub(r"\1 \2", hit[2]), hit[3])

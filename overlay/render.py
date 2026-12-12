@@ -186,7 +186,7 @@ def fit_item(it, font_for):
     aw, ah = it["avail"]
     room_l = it.get("room_l")
     return layout(it["ko"], it["box"], it["line_h"], aw + (room_l or 0), ah, font_for,
-                  it.get("vertical", False), it.get("ink"), room_l=room_l)
+                  it.get("vertical", False), it.get("ink"), room_l=room_l, n_lines=it.get("n_lines"))
 
 
 def place_x(it, tx, text_w):
