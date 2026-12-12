@@ -10,7 +10,13 @@
     ko   : 한국어 (한국 서버 파일과 같은 자리 → 없으면 사전 out/dict_zh_ko.json)
   files(id, path, code, title, title_ko, tag, tag_ko)  : 스토리 다시보기 표(story_review_table)의 이름
 
-사용법: python build_story.py <ArknightsGamedata 경로> [--out out]
+파일 id는 판이 바뀌어도 그대로 둔다: 지난번 결과(<out>/story.db, 없으면 마지막으로 올린 tmp/published/pc-*.db)의
+path → id를 다시 쓰고, 새 파일만 지난번 가장 큰 id 뒤에 경로 순서로 붙인다. 예전처럼 정렬 순서로 번호를 매기면
+파일 하나가 늘 때마다 뒤 파일 id가 모두 밀려 units(기본 키 file, idx)가 통째로 바뀌고, PC 사전 패치가 수십 MB가 된다.
+id는 띄엄띄엄일 수 있다 (읽는 쪽 overlay/story.py는 id를 키로만 씀).
+
+사용법: python build_story.py <ArknightsGamedata 경로> [--out out] [--ids-from 지난번.db]
+  --ids-from: path → id를 가져올 SQLite (files 표가 있는 story.db 또는 pc.db). 주지 않으면 위의 기본 순서
 """
 
 import argparse
@@ -26,6 +32,50 @@ from build_dict import NON_SCRIPT_FILES, needs_translation, story_tokens
 sys.path.insert(0, str(Path(__file__).resolve().parent / "overlay"))
 from matcher import TAG  # noqa: E402
 from story import core  # noqa: E402
+
+ROOT = Path(__file__).resolve().parent
+PUBLISHED = ROOT / "tmp" / "published"   # publish_update.py가 지난번에 올린 pc-<판>.db를 남겨 두는 곳
+
+
+def previous_ids(path):
+    """SQLite(story.db 또는 pc.db)의 files 표 path → id. 없거나 읽지 못하면 None."""
+    path = Path(path)
+    if not path.is_file():
+        return None
+    try:
+        db = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)
+        try:
+            return dict(db.execute("SELECT path, id FROM files"))
+        finally:
+            db.close()
+    except sqlite3.Error as e:
+        print(f"경고: {path}에서 파일 id를 읽지 못함 ({e})", flush=True)
+        return None
+
+
+def id_sources(out, ids_from=None):
+    """파일 id를 이어받을 곳 후보 (앞의 것부터): --ids-from, 지난번 결과, 마지막으로 올린 PC 묶음.
+    올린 PC 묶음은 기본 출력(out/)일 때만 본다 (다른 곳에 시험 삼아 만들 때 섞이지 않게)."""
+    if ids_from:
+        return [Path(ids_from)]
+    srcs = [Path(out) / "story.db"]
+    if Path(out).resolve() == (ROOT / "out").resolve():
+        srcs += sorted(PUBLISHED.glob("pc-*.db"), key=lambda p: p.name)[-1:]  # pc-<yyyyMMddHHmm>.db: 이름 순 = 판 순
+    return srcs
+
+
+class FileIds:
+    """스토리 파일 path → id. 지난번 id는 그대로, 새 path는 지난번 가장 큰 id 뒤로 (불린 순서대로)."""
+
+    def __init__(self, prev=None):
+        self.ids = dict(prev or {})
+        self.prev = set(self.ids)
+        self.next = max(self.ids.values(), default=0) + 1
+
+    def get(self, path):
+        if path not in self.ids:
+            self.ids[path], self.next = self.next, self.next + 1
+        return self.ids[path]
 
 
 def review_titles(root):
@@ -87,9 +137,18 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("root")
     ap.add_argument("--out", default="out")
+    ap.add_argument("--ids-from", default=None)
     a = ap.parse_args()
     root, out = Path(a.root), Path(a.out)
     t0 = time.time()
+    prev, src = None, None
+    for src in id_sources(out, a.ids_from):
+        prev = previous_ids(src)
+        if prev is not None:
+            break
+    if prev is None:
+        print("경고: 지난번 파일 id가 없어 1부터 새로 매김 (다음 PC 사전 패치가 커짐)", flush=True)
+    ids = FileIds(prev)
     dict_ko = json.loads((out / "dict_zh_ko.json").read_text(encoding="utf-8"))
     titles = review_titles(root)
     tmp = out / "story.db.tmp"
@@ -102,7 +161,8 @@ def main():
     """)
     cn_dir, kr_dir = root / "cn/gamedata/story", root / "kr/gamedata/story"
     n_files = n_units = n_missing = 0
-    for fid, cn_file in enumerate(sorted(cn_dir.rglob("*.txt")), 1):
+    used = []
+    for cn_file in sorted(cn_dir.rglob("*.txt")):
         rel = cn_file.relative_to(cn_dir).as_posix()
         if cn_file.name in NON_SCRIPT_FILES or rel.startswith("[uc]info/"):
             continue
@@ -115,10 +175,13 @@ def main():
             if not norm:
                 continue
             n_missing += not ko
-            rows.append((fid, idx, grp, kind, core(name), TAG.sub("", name_ko), norm, ko))
+            rows.append((idx, grp, kind, core(name), TAG.sub("", name_ko), norm, ko))
         if not rows:
             continue
         key = rel[:-4]
+        fid = ids.get(key)
+        used.append(key)
+        rows = [(fid, *r) for r in rows]
         code, title, title_ko, tag, tag_ko = titles.get(key, ("", "", "", "", ""))
         db.execute("INSERT INTO files VALUES (?,?,?,?,?,?,?)", (fid, key, code, title, title_ko, tag, tag_ko))
         db.executemany("INSERT INTO units VALUES (?,?,?,?,?,?,?,?)", rows)
@@ -131,6 +194,10 @@ def main():
     final = out / "story.db"
     final.unlink(missing_ok=True)
     tmp.rename(final)
+    new = [k for k in used if k not in ids.prev]
+    gone = len(ids.prev - set(used))
+    print(f"파일 id: 지난번 것 {len(used) - len(new)}개 그대로, 새로 {len(new)}개, 빠진 파일 {gone}개"
+          + (f" (이어받은 곳 {src})" if prev is not None else ""), flush=True)
     print(f"스토리 {n_files}개 파일, 글 {n_units:,}줄 (한국어 없음 {n_missing:,}) → {final} "
           f"{final.stat().st_size / 1e6:.0f}MB, {time.time() - t0:.0f}초")
 

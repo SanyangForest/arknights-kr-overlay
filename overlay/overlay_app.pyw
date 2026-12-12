@@ -58,6 +58,8 @@ def make_icon(size=64):
 
 
 INTERVALS = (0.2, 0.4, 0.7, 1.0, 1.5)  # 트레이 '화면 읽기 간격' (초)
+# 자동 업데이트 시각 (초): 켠 뒤 첫 확인, 그 뒤 간격, 미룬 동안 게임 창을 보는 간격, 게임이 꺼진 뒤 이만큼 안 켜져야 받음
+UPDATE_FIRST, UPDATE_EVERY, GAME_POLL, GAME_GONE_FOR = 20, 6 * 3600, 30, 60
 
 
 class App:
@@ -73,6 +75,8 @@ class App:
         self.restart = False       # 업데이트 적용을 위해 끝난 뒤 다시 켬
         self.update_note = None    # "사전 판 … 받음 (다시 켜면 적용)" 등
         self.new_app = None        # 새 앱 버전 정보 (update.json pc_app)
+        self.wake = threading.Event()   # 업데이트 스레드 깨우기 ('업데이트 확인' 메뉴, 종료)
+        self.manual_check = False       # '업데이트 확인' 메뉴를 눌렀음 (업데이트 스레드가 처리)
         M = pystray.MenuItem
         self.settings_open = False
         self.icon = pystray.Icon("ak_kr_overlay", make_icon(), TITLE, menu=pystray.Menu(
@@ -158,25 +162,67 @@ class App:
 
     # ------------------------------------------------------------ 자동 업데이트 (배포판만)
 
+    def game_running(self):
+        """게임 창이 있음 (오버레이가 붙어 있거나 overlay.find_game_window가 찾음). 이때는 업데이트 받기·적용을 미룬다."""
+        return self.overlay is not None or bool(overlay.find_game_window())
+
+    def _sleep(self, seconds):
+        """seconds만큼 쉰다 ('업데이트 확인' 메뉴·종료로 깨어남). 종료면 True."""
+        self.wake.wait(seconds)
+        self.wake.clear()
+        return self.quit.is_set()
+
+    def _wait_game_closed(self):
+        """게임이 꺼지고 GAME_GONE_FOR초 동안 다시 켜지지 않을 때까지 기다린다 (창만 보고 update.json은 다시 받지 않음).
+        종료면 True. 그 사이 '업데이트 확인'을 누르면 바로 돌아간다 (확인 결과를 알려 주려고)."""
+        gone_since = None
+        while True:
+            if self.game_running():
+                gone_since = None
+            elif gone_since is None:
+                gone_since = time.monotonic()
+            elif time.monotonic() - gone_since >= GAME_GONE_FOR:
+                return False
+            if self._sleep(GAME_POLL if gone_since is None else min(GAME_POLL, GAME_GONE_FOR)):
+                return True
+            if self.manual_check:
+                return False
+
     def update_loop(self):
-        """켠 뒤 잠시 있다가, 그 뒤로 6시간마다 업데이트 확인 (settings.json auto_update가 false면 안 함)."""
-        if self.quit.wait(20):
+        """업데이트는 이 스레드 하나에서만 한다 (켠 뒤 잠시 있다가, 그 뒤로 6시간마다; settings.json auto_update가
+        false면 '업데이트 확인' 메뉴를 눌렀을 때만). 게임이 켜져 있으면 update.json만 보고 받기·적용은 게임을 끈 뒤로 미룬다."""
+        if self._sleep(UPDATE_FIRST):
             return
+        manual = False  # '업데이트 확인'을 눌렀는데 게임 때문에 미룬 것도 게임을 끈 뒤 이어서 (auto_update가 false여도)
         while not self.quit.is_set():
-            if self.load_settings().get("auto_update", True):
-                self.check_update(quiet=True)
-            if self.quit.wait(6 * 3600):
+            fresh, self.manual_check = self.manual_check, False
+            manual = manual or fresh
+            r = None
+            if manual or self.load_settings().get("auto_update", True):
+                r = self.check_update(quiet=not manual, tell_deferred=fresh)
+            if r and r.get("deferred"):
+                if self._wait_game_closed():
+                    return
+                continue
+            manual = False
+            if self._sleep(UPDATE_EVERY):
                 return
 
-    def check_update(self, quiet=False):
+    def check_update(self, quiet=False, tell_deferred=True):
         try:
-            r = updater.check(log=lambda m: print(m, flush=True))
+            r = updater.check(log=lambda m: print(m, flush=True), defer=self.game_running)
         except Exception as e:  # noqa: BLE001 — 인터넷이 없거나 GitHub이 안 되면 다음에
             print(f"업데이트 확인 실패: {e}", flush=True)
-            if not quiet:
+            if not quiet or isinstance(e, updater.NoSpace):
                 self.icon.notify(f"업데이트를 확인하지 못했어요: {e}", TITLE)
-            return
-        if r["dict"]:
+            return None
+        if r.get("patch_error"):
+            print(f"사전 패치 실패로 전체를 받음: {r['patch_error']}", flush=True)
+        if r.get("deferred"):
+            self.update_note = f"사전 {r['target']} 있음, 게임을 끈 뒤 받음"
+            if not quiet and tell_deferred:
+                self.icon.notify("새 사전이 있어요. 게임이 켜져 있어 게임을 끈 뒤에 받을게요.", TITLE)
+        elif r["dict"]:
             self.update_note = f"사전 {r['dict']} 받음"
             self.icon.notify("사전 업데이트를 받았어요. 트레이 메뉴 '다시 시작해서 사전 업데이트 적용'이나 다음 실행 때 적용돼요.", TITLE)
         elif not quiet:
@@ -186,9 +232,12 @@ class App:
             self.new_app = r["app"]
             self.icon.notify(f"새 버전 {r['app']['version']}이 있어요. 트레이 메뉴 '새 버전 받기'에서 받을 수 있어요.", TITLE)
         self.icon.update_menu()
+        return r
 
     def on_check_update(self):
-        threading.Thread(target=self.check_update, daemon=True).start()
+        # 업데이트 스레드가 한다 (둘이 동시에 받지 않게)
+        self.manual_check = True
+        self.wake.set()
 
     def on_restart(self):
         self.restart = True
@@ -260,6 +309,7 @@ class App:
 
     def on_quit(self):
         self.quit.set()
+        self.wake.set()
         if self.overlay:
             self.overlay.stop.set()
 
@@ -290,6 +340,7 @@ class App:
             print(f"오버레이 끝 ({ov.exit_reason})", flush=True)
             if ov.exit_reason == "F10":
                 self.quit.set()
+                self.wake.set()
         self.icon.stop()
 
 
@@ -332,7 +383,22 @@ def selftest(images):
         message(f"점검 결과를 저장했어요:\n{out}")
 
 
+def arg_value(name):
+    """sys.argv에서 'name 값'의 값 (없으면 None)."""
+    if name in sys.argv[:-1]:
+        return sys.argv[sys.argv.index(name) + 1]
+    return None
+
+
 def main():
+    after = arg_value("--after-pid")
+    if after:
+        # 업데이트 적용으로 다시 켠 것: 앞 프로세스가 끝나 pc.db를 놓을 때까지 기다린다 (안 기다리면 pc.db가 잠겨
+        # 바꾸지 못함). 너무 오래 걸리면 그냥 켜고, 받아 둔 사전은 apply_pending이 다음에 다시 해 본다
+        try:
+            print(f"앞 프로세스 {after} 끝나기를 기다림: {updater.wait_for_exit(int(after), 30)}", flush=True)
+        except Exception:  # noqa: BLE001
+            traceback.print_exc()
     if "--selftest" in sys.argv:
         selftest([a for a in sys.argv[1:] if not a.startswith("--")])
         return
@@ -365,8 +431,10 @@ def main():
     finally:
         del mutex
     if app and app.restart:
-        # 업데이트 적용: 하나만 켜기 잠금을 푼 뒤 자기 자신을 다시 실행 (관리자 권한이면 그대로 이어받음)
-        args = "" if paths.FROZEN else f'"{Path(__file__).resolve()}"'
+        # 업데이트 적용: 하나만 켜기 잠금을 푼 뒤 자기 자신을 다시 실행 (관리자 권한이면 그대로 이어받음).
+        # 새 프로세스는 이 프로세스가 끝날 때까지 기다린 뒤(--after-pid) pc.db를 바꾼다
+        datastore.close_all()
+        args = ("" if paths.FROZEN else f'"{Path(__file__).resolve()}" ') + f"--after-pid {os.getpid()}"
         ctypes.windll.shell32.ShellExecuteW(None, "open", sys.executable, args, str(paths.BASE if paths.FROZEN else HERE), 1)
 
 
