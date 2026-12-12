@@ -13,6 +13,9 @@ GitHub 릴리스로 올린 뒤, 앱이 확인하는 update.json을 고쳐 커밋
   python publish_update.py --pc-app        PC 배포판 zip도 새로 만들어 올림 (overlay/updater.py APP_VERSION이 바뀌었을 때)
   python publish_update.py --skip-tests    사전을 만든 뒤의 시험(폰 JVM 시험, overlay/test_*.py)을 건너뜀
   python publish_update.py --allow-dirty   사전·매처 쪽에 커밋 안 된 변경이 있어도 올림
+  python publish_update.py --fresh-base    옛 릴리스를 지울 수 있게: PC 전체 묶음을 이번 릴리스에 다시 올리고, update.json에는
+                                           직전 릴리스와 이번 릴리스의 파일만 남김 (그보다 오래된 판은 전체를 받음).
+                                           끝나면 이제 지워도 되는 릴리스를 알려 줌 (12-13 박사 이름이 든 옛 릴리스 정리)
 
 올리기 전 지키는 것:
   - 사전에 영향을 주는 파일(extra/, unify_names.py, build_dict.py, mobile/, overlay/matcher.py)에 커밋 안 된 변경이 있으면
@@ -150,6 +153,29 @@ def clear_nickname(db: Path) -> None:
         c.close()
 
 
+def release_tag(url: str) -> str:
+    """릴리스 파일 주소의 태그 (…/releases/download/<태그>/<파일>)."""
+    return url.split("/releases/download/", 1)[1].split("/", 1)[0]
+
+
+def keep_chain(entry: dict, tags: set[str]) -> dict:
+    """패치 중 tags 릴리스에 있는 것만, 판까지 끊김 없이 이어지는 끝부분만 남긴다 (min_patch_from도 맞춤)."""
+    chain = []
+    for p in reversed([p for p in entry.get("patches", []) if release_tag(p["url"]) in tags]):
+        if p["to"] != (chain[0]["from"] if chain else entry["version"]):
+            break
+        chain.insert(0, p)
+    return {**entry, "patches": chain, "min_patch_from": chain[0]["from"] if chain else entry["version"]}
+
+
+def all_urls(x) -> list[str]:
+    if isinstance(x, dict):
+        return [u for v in x.values() for u in all_urls(v)]
+    if isinstance(x, list):
+        return [u for v in x for u in all_urls(v)]
+    return [x] if isinstance(x, str) and "/releases/download/" in x else []
+
+
 def table_meta(db: Path) -> dict:
     import sqlite3
     c = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True)
@@ -170,6 +196,7 @@ def main():
     ap.add_argument("--pc-app", action="store_true")
     ap.add_argument("--skip-tests", action="store_true")
     ap.add_argument("--allow-dirty", action="store_true")
+    ap.add_argument("--fresh-base", action="store_true")
     a = ap.parse_args()
 
     # 0) 사전 원본에 커밋 안 된 변경이 있으면 멈춤 (export가 assets를 바꾸기 전에 본다)
@@ -280,13 +307,20 @@ def main():
         if pc_res["patch"]:
             pc_patches.append({"from": prev_pc["version"], "to": ver, "file": pc_res["patch"]})
         since_full = [x for x in pc_patches if pc_full and int(x["to"]) > int(pc_full.get("version", "0"))]
-        if not pc_full or not pc_res["patch"] or len(since_full) >= PC_FULL_EVERY:
+        if a.fresh_base or not pc_full or not pc_res["patch"] or len(since_full) >= PC_FULL_EVERY:
             files.append(pc_res["full"])
             pc_full = None  # 아래에서 이번 판 전체로
         else:
             pc_res["full"].unlink(missing_ok=True)
         if pc_res["patch"]:
             files.append(pc_res["patch"])
+    pc_base = None  # --fresh-base인데 PC 묶음이 그대로: 지난번 판의 전체를 이번 릴리스에 다시 올림
+    if a.fresh_base and not a.no_pc and not pc_changed and prev_pc:
+        prev_pc_db = PUB / f"pc-{prev_pc['version']}.db"
+        if not prev_pc_db.exists():
+            sys.exit(f"--fresh-base: 지난번 PC 묶음 {prev_pc_db}가 없어 전체를 다시 올릴 수 없습니다")
+        pc_base = make_patch.build(None, prev_pc_db, PUB, prefix="pc")["full"]
+        files.append(pc_base)
     if pc_zip:
         files.append(pc_zip)
     apk_pub = None
@@ -310,6 +344,8 @@ def main():
             lines.append(f"패치 {prev_ver} → {ver}: " + ", ".join(f"{t} -{d}/+{n}" for t, (d, n) in changes.items()))
     if pc_changed:
         lines.append(f"PC 사전 묶음 판 {ver}" + (f" (패치 {pc_res['patch'].stat().st_size:,}바이트)" if pc_res["patch"] else " (전체)"))
+    if pc_base:
+        lines.append(f"PC 사전 묶음 판 {prev_pc['version']} 전체 (옛 릴리스 정리로 다시 올림)")
     if apk_changed:
         lines.append(f"앱 {name} (versionCode {code})")
     if pc_zip:
@@ -351,11 +387,27 @@ def main():
         }
     elif prev_pc:
         upd["pc"] = prev_pc
+        if pc_base:
+            upd["pc"] = {**prev_pc, "full": asset_entry(tag, pc_base, version=prev_pc["version"],
+                                                       db_size=(PUB / f"pc-{prev_pc['version']}.db").stat().st_size)}
     if pc_zip:
         upd["pc_app"] = {"version": pc_app_version, **asset_entry(tag, pc_zip),
                          "page": f"https://github.com/{REPO}/releases/tag/{tag}"}
     elif prev_pc_app:
         upd["pc_app"] = prev_pc_app
+
+    # 5-2) --fresh-base: 직전 릴리스(지난번 사전 전체가 있는 곳)와 이번 릴리스 파일만 가리키게
+    old_tags = set()
+    if a.fresh_base:
+        keep = {tag, release_tag(prev_dict["full"]["url"])} if prev_dict.get("full") else {tag}
+        for k in ("dict", "pc"):
+            if upd.get(k):
+                upd[k] = keep_chain(upd[k], keep)
+        stray = sorted({release_tag(u) for u in all_urls(upd)} - keep)
+        if stray:
+            sys.exit(f"--fresh-base: update.json이 아직 옛 릴리스를 가리킵니다: {', '.join(stray)}")
+        old_tags = {release_tag(u) for u in all_urls(prev)} - keep
+        print(f"남길 릴리스: {', '.join(sorted(keep))}")
 
     # 4-2) 올릴 파일 전부에 박사 이름이 있는지 (압축·exe 속까지). 걸리면 올리지 않는다 (시험 삼아 돌릴 때도 같이 봄)
     import privacy_check
@@ -395,6 +447,8 @@ def main():
         if f not in files:
             f.unlink()
     print(f"완료: https://github.com/{REPO}/releases/tag/{tag}")
+    if a.fresh_base:
+        print("update.json은 이제 이 릴리스들을 가리키지 않습니다 (지워도 됨): " + (", ".join(sorted(old_tags)) or "없음"))
 
 
 if __name__ == "__main__":

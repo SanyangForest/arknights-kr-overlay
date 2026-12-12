@@ -30,7 +30,7 @@ import datastore
 import dbpatch
 import paths
 
-APP_VERSION = "0.1"
+APP_VERSION = "0.2"
 UPDATE_URL = os.environ.get("AKKR_UPDATE_URL",
                             "https://raw.githubusercontent.com/SanyangForest/arknights-kr-overlay/main/update.json")
 PENDING = datastore.PCDB.with_name("pc.db.new")
