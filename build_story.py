@@ -192,8 +192,14 @@ def main():
     db.execute("VACUUM")
     db.close()
     final = out / "story.db"
-    final.unlink(missing_ok=True)
-    tmp.rename(final)
+    try:
+        tmp.replace(final)
+    except PermissionError:
+        # 켜 둔 오버레이(개발판)가 out/story.db를 열고 있으면 윈도우에서 바꿀 수 없다. 예전에는 여기서 오류로 끝나
+        # story.db.tmp만 남았음 (12-12). 새 색인은 그대로 두고 할 일을 알린다
+        print(f"{final}을 오버레이가 쓰는 중이라 바꾸지 못함: 오버레이를 끈 뒤 {tmp.name}을 {final.name}으로 바꾸거나 "
+              f"이 스크립트를 다시 돌리세요", flush=True)
+        sys.exit(2)
     new = [k for k in used if k not in ids.prev]
     gone = len(ids.prev - set(used))
     print(f"파일 id: 지난번 것 {len(used) - len(new)}개 그대로, 새로 {len(new)}개, 빠진 파일 {gone}개"
