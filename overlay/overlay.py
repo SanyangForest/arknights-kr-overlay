@@ -40,6 +40,7 @@ import fit
 import memory as screen_memory
 import owned
 import paths
+import read_sched
 import render
 from fit import free_space
 from layout import merge_lines
@@ -56,7 +57,10 @@ INTERVAL = 0.2            # 화면 확인 간격 (초). 앞 캡처를 시작한 
 CHANGE_THRESHOLD = 1.5    # 축소 화면 평균 밝기 차이가 이보다 크면 다시 인식
 PIXEL_CHANGE = 25         # 축소 화면에서 이만큼 밝기가 바뀐 픽셀을 '바뀐 픽셀'로 셈
 CHANGED_RATIO = 0.002     # 바뀐 픽셀이 이 비율을 넘으면 다시 인식 (대사 한 줄 등 작은 변화)
-FORCE_REFRESH = 2.0       # 바뀐 게 없어 보여도 이 시간(초)마다 다시 인식
+# 언제 OCR할지(가라앉기·강제 간격)는 read_sched.py. 바로 앞 캡처와 비교해 가만히 있던 자리의 픽셀이 이만큼 넘게 바뀌었으면
+# '아직 바뀌는 중'으로 보고 OCR을 미룸 (글자가 한 자씩 그려지는 중에도 잡히게 다시 인식 기준보다 훨씬 작음.
+# 멈춘 화면의 축소 그림은 픽셀까지 같아서 잡음으로 걸리지 않음)
+SETTLE_PIXELS = 3
 # 이보다 크면 화면 전환으로 보고 상자를 즉시 지움. 움직이는 부분(MOTION)은 빼고 잰다
 SCENE_CHANGE = 25.0
 SCENE_FRACTION = 0.6      # 움직이는 부분까지 포함해 화면의 이 비율 넘게 크게 바뀌어도 화면 전환 (가만히 있는 화면은 5% 안팎)
@@ -678,7 +682,8 @@ class Worker(threading.Thread):
         self.last_thumb = None
         self.prev_thumb = None
         self.motion = np.zeros((108, 192), dtype=np.float32)  # 픽셀별 최근 변화 빈도
-        self.last_ocr = 0.0
+        self.sched = read_sched.ReadScheduler()  # 언제 OCR할지 (바뀌는 중이면 미룸)
+        self.cleared = False  # 지난 OCR 뒤 화면 전환을 이미 알렸음 (바뀌는 동안 한 번만)
         self.recorder = None
         self.missing = set()  # 이번 실행에서 번역하지 못한 글 (overlay_missing.tsv에 한 번씩 적음)
         self.running = True
@@ -811,21 +816,22 @@ class Worker(threading.Thread):
             gray = cv2.cvtColor(arr, cv2.COLOR_RGB2GRAY)
             thumb = np.asarray(Image.fromarray(gray).resize((192, 108)), dtype=np.float32)
             self.stats["cap"].append((time.perf_counter() - t0) * 1000)
-            why = self._detect_change(thumb, t_cap)
+            why, dirty = self._detect_change(thumb, t_cap)
             if why is None:
+                if dirty:
+                    # 바뀌는 중이라 OCR은 미루지만, 이 화면으로 상자 아래 원문이 사라졌는지는 확인하고 기억한 글은 띄운다
+                    # (새 대사가 그려지는 동안 옛 대사 번역이 그 위에 남지 않게)
+                    self.stats["why"]["미룸"] = self.stats["why"].get("미룸", 0) + 1
+                    self._send_fast((x, y, w, h), arr, gray, t_cap)
                 continue
             self.stats["why"][why] = self.stats["why"].get(why, 0) + 1
-            mem = self.memory  # 설정 창에서 화면 기억을 끄면 Tk 스레드가 None으로 바꿈: 한 번만 읽는다
-            if mem is not None:
-                # OCR(0.2~0.5초)을 기다리지 않고, 기억한 글은 이 화면에서 바로 띄운다
-                mem.use_size((w, h))
-                found = mem.lookup(gray)
-                self.stats["mem"] += len(found)
-                self.out.put(("fast", ((x, y, w, h), found, arr, gray, t_cap)))
+            # OCR(0.2~0.5초)을 기다리지 않고, 기억한 글은 이 화면에서 바로 띄운다
+            self._send_fast((x, y, w, h), arr, gray, t_cap, always=False)
             t = time.perf_counter()
             items, lines = self.analyze(arr, w, h)
             ms = (time.perf_counter() - t) * 1000
             self.stats["analyze"].append(ms)
+            self.sched.on_read(tuple(sorted(it["zh"] for it in items)))
             self.out.put(("result", ((x, y, w, h), items, ms, arr, self.animated, t_cap, gray)))
             # OCR을 한 화면 뒤에는 간격만큼 온전히 쉰다. 앞 캡처 시작 기준만 쓰면 인식이 간격보다 길 때 찍기·OCR이
             # 쉬지 않고 이어져 게임 부담이 다시 늘고('통신 장애'의 원인이었음), 트레이 '화면 읽기 간격'의 뜻도 바뀐다
@@ -833,17 +839,32 @@ class Worker(threading.Thread):
             if self.recorder:
                 self.recorder.save(arr, lines)
 
-    def _detect_change(self, thumb, t_cap):
-        """축소 화면(thumb)으로 다시 인식할지 정한다. 인식할 까닭('변화'/'강제'/'전환'/'부분 전환'), 아니면 None.
+    def _send_fast(self, geometry, arr, gray, t_cap, always=True):
+        """화면 기억으로 찾은 글을 오버레이에 보낸다 ('fast': 띄운 상자 아래 원문 확인도 함께).
+        always=False면 기억을 꺼 두었을 때 보내지 않는다 (곧 OCR 결과가 같은 화면으로 확인함)."""
+        mem = self.memory  # 설정 창에서 화면 기억을 끄면 Tk 스레드가 None으로 바꿈: 한 번만 읽는다
+        found = []
+        if mem is not None:
+            mem.use_size(geometry[2:])
+            found = mem.lookup(gray)
+            self.stats["mem"] += len(found)
+        elif not always:
+            return
+        self.out.put(("fast", (geometry, found, arr, gray, t_cap)))
 
-        화면 전환이면 오버레이에 ('clear', (찍은 시각, 앞서 인식한 화면을 찍은 시각, 바뀐 칸 표시))를 보낸다.
-        화면의 SCENE_FRACTION 넘게 바뀌었으면 표시 없이(None) 모두 지우고, 일부만 크게 바뀌었으면(홈 배너가 넘어감)
-        바뀐 칸(|thumb - 앞 화면| > PIXEL_CHANGE를 3x3으로 넓힘)을 보내 그 자리의 상자만 지우게 한다.
+    def _detect_change(self, thumb, t_cap):
+        """축소 화면(thumb)으로 지금 OCR할지 정한다 → (까닭 '변화'/'안 멈춤'/'강제' 또는 None, 지난 OCR 화면과 다른가).
+
+        지난번 OCR한 화면과 달라도 바로 앞 캡처와도 다르면(아직 바뀌는 중) 미룬다 (read_sched.py, 가라앉기).
+        화면 전환은 미루지 않고 처음 본 캡처에서 바로 오버레이에 ('clear', (찍은 시각, 앞서 인식한 화면을 찍은 시각,
+        바뀐 칸 표시))를 보낸다. 화면의 SCENE_FRACTION 넘게 바뀌었으면 표시 없이(None) 모두 지우고, 일부만 크게
+        바뀌었으면(홈 배너가 넘어감) 바뀐 칸(|thumb - 앞 화면| > PIXEL_CHANGE를 3x3으로 넓힘)을 보내 그 자리 상자만 지우게 한다.
         """
         # 0.2초마다 바뀐 픽셀을 누적해 '늘 움직이는 부분'(Live2D, 배경 효과)을 배운다
+        step = None
         if self.prev_thumb is not None:
-            moving = (np.abs(thumb - self.prev_thumb) > PIXEL_CHANGE).astype(np.float32)
-            self.motion += MOTION_ALPHA * (moving - self.motion)
+            step = np.abs(thumb - self.prev_thumb) > PIXEL_CHANGE
+            self.motion += MOTION_ALPHA * (step.astype(np.float32) - self.motion)
         self.prev_thumb = thumb
         static = self.motion < MOTION_MAX
         self.animated = ~static
@@ -862,27 +883,31 @@ class Worker(threading.Thread):
             whole_ratio = changed.mean()
         else:
             diff, changed_ratio, whole_ratio = 99.0, 1.0, 1.0
-        moved = diff >= CHANGE_THRESHOLD or changed_ratio >= CHANGED_RATIO
-        if not moved and time.time() - self.last_ocr <= FORCE_REFRESH:
-            return None
-        why = "변화" if moved else "강제"
-        self.last_thumb = thumb
-        self.last_ocr = time.time()
-        prev_cap, self.last_cap = self.last_cap, t_cap
-        if diff >= SCENE_CHANGE or whole_ratio >= SCENE_FRACTION:
+        dirty = diff >= CHANGE_THRESHOLD or changed_ratio >= CHANGED_RATIO
+        # 아직 바뀌는 중인가: 바로 앞 캡처와 비교 (늘 움직이는 부분은 빼고). 처음 찍은 화면은 비교할 것이 없어 멈춘 것으로
+        moving = step is not None and int((step & static).sum()) >= SETTLE_PIXELS
+        if dirty and not self.cleared and (diff >= SCENE_CHANGE or whole_ratio >= SCENE_FRACTION):
             whole = changed is None or whole_ratio >= SCENE_FRACTION
             mask = None
             if changed is not None:
                 mask = cv2.dilate(changed.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool)
-            self.out.put(("clear", (t_cap, prev_cap, None if whole else mask)))
+            self.out.put(("clear", (t_cap, self.last_cap, None if whole else mask)))
+            self.cleared = True
             # 새 화면의 움직이는 부분은 다시 배운다 (안 바뀐 칸의 움직임 기억은 그대로)
             if mask is None:
                 self.motion[:] = 0
             else:
                 self.motion[mask] = 0
-            why = "전환" if whole else "부분 전환"
-            print(f"화면 {why} (변화 {diff:.1f}, 바뀐 비율 {whole_ratio:.0%})", flush=True)
-        return why
+            self.sched.reset()
+            kind = "전환" if whole else "부분 전환"
+            self.stats["why"][kind] = self.stats["why"].get(kind, 0) + 1
+            print(f"화면 {kind} (변화 {diff:.1f}, 바뀐 비율 {whole_ratio:.0%})", flush=True)
+        why = self.sched.decide(t_cap, dirty, moving)
+        if why is not None:
+            self.last_thumb = thumb
+            self.last_cap = t_cap
+            self.cleared = False
+        return why, dirty
 
     def analyze(self, arr, w, h):
         """게임 화면 한 장 → (번역 상자 항목들, 합친 OCR 줄들). 녹화 화면 재생(replay.py)도 이것을 쓴다."""
@@ -1427,8 +1452,9 @@ class Overlay:
         why = s["why"]
         hit, total = s["ocr_hit"]
         print(f"통계 {s['span']:.0f}초: 캡처 {len(cap)}회 평균 {sum(cap) / len(cap):.0f}ms 최대 {max(cap):.0f}ms"
-              f" | OCR {sum(why.values())}회 (변화 {why.get('변화', 0)}, 강제 {why.get('강제', 0)},"
-              f" 전환 {why.get('전환', 0)}, 부분 전환 {why.get('부분 전환', 0)})"
+              f" | OCR {sum(why.get(k, 0) for k in ('변화', '안 멈춤', '강제'))}회 (변화 {why.get('변화', 0)},"
+              f" 안 멈춤 {why.get('안 멈춤', 0)}, 강제 {why.get('강제', 0)}) 미룸 {why.get('미룸', 0)}"
+              f" | 전환 {why.get('전환', 0)}, 부분 전환 {why.get('부분 전환', 0)}"
               f" | 인식 p50 {_pct(an, 0.5):.0f}ms p90 {_pct(an, 0.9):.0f}ms"
               f" | 글자 캐시 {hit / total if total else 0:.0%} | 기억으로 띄움 {mem} (찾음 {s['mem']})"
               f" | 표시까지 p50 {_pct(lat, 0.5) * 1000:.0f}ms p90 {_pct(lat, 0.9) * 1000:.0f}ms", flush=True)

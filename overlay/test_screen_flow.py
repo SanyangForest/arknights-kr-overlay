@@ -18,6 +18,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 import memory as M
 import overlay as ov
+import read_sched
 
 FONT = ImageFont.truetype("C:/Windows/Fonts/msyh.ttc", 28)
 SIZE = (1280, 800)
@@ -69,8 +70,9 @@ def thumb_of(a):
 
 def make_worker():
     w = ov.Worker.__new__(ov.Worker)
-    w.out, w.prev_thumb, w.last_thumb, w.last_ocr, w.last_cap = queue.Queue(), None, None, 0.0, 0.0
+    w.out, w.prev_thumb, w.last_thumb, w.last_cap = queue.Queue(), None, None, 0.0
     w.motion = np.zeros((108, 192), np.float32)
+    w.sched, w.cleared, w.stats = read_sched.ReadScheduler(), False, ov.Worker._new_stats()
     w.last_motion_log = time.time() + 1e9  # '움직이는 부분' 출력 끔
     return w
 
@@ -120,8 +122,8 @@ def test_partial_clear_keeps_other_boxes():
     w.motion[0:20, 150:190] = 0.5        # 배너와 먼 자리의 움직임 기억
     while not w.out.empty():
         w.out.get()
-    w.last_ocr = 0.0
-    assert w._detect_change(thumb_of(f2), 2.0) == "부분 전환"
+    # 전환은 처음 본 캡처에서 바로 알리고(OCR은 바뀌는 중이라 미룸), 다음 캡처에 그대로면 그때 읽음
+    assert w._detect_change(thumb_of(f2), 2.0) == (None, True) and w.stats["why"]["부분 전환"] == 1
     kind, (t, _prev, mask) = w.out.get()
     assert kind == "clear" and mask is not None and 0 < mask.mean() < ov.SCENE_FRACTION
     assert w.motion[0:20, 150:190].min() > 0.4 and w.motion[mask].max() == 0  # 바뀐 칸만 다시 배움
@@ -136,8 +138,8 @@ def test_partial_clear_keeps_other_boxes():
     assert sorted(e["item"]["zh"] for e in o.shown_items.values()) == sorted(t for _, t in LABELS)
     assert all(e["born"] == born[k] for k, e in o.shown_items.items())
 
-    w.last_ocr = 0.0
-    assert w._detect_change(thumb_of(np.full_like(f1, 30)), 3.0) == "전환"
+    assert w._detect_change(thumb_of(f2), 2.2)[0] == "변화" and w.out.empty()
+    assert w._detect_change(thumb_of(np.full_like(f1, 30)), 3.0) == (None, True)
     assert w.out.get()[1][2] is None  # 표시 없음 = 모두 지움
     o.screen_event("clear", (time.time(), 2.0, None))
     assert not o.shown_items
@@ -158,6 +160,95 @@ def test_late_result_does_not_survive_clear():
     assert len(o.shown_items) == 1 and next(iter(o.shown_items.values()))["added"] == t1
     o.screen_event("clear", (t2, t1, None))
     assert not o.shown_items
+
+
+def _run_sched(states, sig=lambda t: "같음", dt=0.2):
+    """states: 캡처마다 화면 번호 (같은 번호 = 픽셀까지 같은 화면). 읽은 시각 목록.
+    dirty = 마지막으로 읽은 화면과 다름, moving = 바로 앞 캡처와 다름 (처음 캡처는 비교할 것이 없어 멈춘 것으로)."""
+    s, reads, read_state, prev = read_sched.ReadScheduler(), [], None, None
+    for i, st in enumerate(states):
+        t = round(i * dt, 3)
+        if s.decide(t, st != read_state, prev is not None and st != prev):
+            reads.append(t)
+            read_state = st
+            s.on_read(sig(t))
+        prev = st
+    return s, reads
+
+
+def test_settle_waits_for_typewriter():
+    """글자가 한 자씩 그려지는 1초 동안은 읽지 않고, 멈춘 첫 캡처에서 한 번 읽는다 (덜 그려진 조각을 번역하지 않음)."""
+    _, reads = _run_sched([0, 0, 0, 1, 2, 3, 4, 5, 5, 5, 5], sig=lambda t: t)
+    assert reads == [0.0, 1.6], reads  # 처음 화면, 그리고 다 그려진 뒤 첫 캡처에서만
+
+
+def test_settle_bounded_on_busy_screen():
+    """쉬지 않고 바뀌는 화면(전투)도 SETTLE_MAX마다는 읽지만, 캡처마다 읽지는 않는다."""
+    _, reads = _run_sched(list(range(30)), sig=lambda t: t)
+    gaps = [round(b - a, 3) for a, b in zip(reads, reads[1:])]
+    assert reads and all(g >= read_sched.SETTLE_MAX for g in gaps) and len(reads) <= 5, reads
+
+
+def test_force_backoff_on_still_screen():
+    """멈춘 화면에서 다시 읽은 결과가 같으면 강제 간격이 2→4→8초로 늘고, 결과가 바뀌거나 화면이 넘어가면 처음으로."""
+    s, reads = _run_sched([0] * 120)
+    gaps = [round(b - a, 1) for a, b in zip(reads, reads[1:])]
+    assert gaps[:4] == [2.0, 4.0, 8.0, 8.0], gaps
+    s.on_read("다른 글")
+    assert s.force == read_sched.FORCE_MIN
+    s.on_read("다른 글")
+    assert s.force == 2 * read_sched.FORCE_MIN
+    s.reset()
+    assert s.force == read_sched.FORCE_MIN
+
+
+def test_force_read_waits_for_small_motion():
+    """지난 OCR 화면과 다르다고 할 만큼은 아닌 작은 변화가 이어지는 중이면 강제 읽기도 멈출 때까지(한계 있음) 미룬다."""
+    s = read_sched.ReadScheduler()
+    assert s.decide(0.0, True, False) == "변화"
+    s.on_read("a")
+    assert s.decide(2.2, False, True) is None
+    assert s.decide(2.4, False, False) == "강제"
+    s.on_read("b")
+    assert s.decide(2.6 + 2.0, False, True) is None
+    assert s.decide(2.4 + 2.0 + read_sched.SETTLE_MAX, False, True) == "강제"  # 계속 움직여도 한계에서는 읽음
+
+
+def test_worker_settles_typewriter_and_clears_once():
+    """글자가 한 자씩 그려지는 동안(0.2초마다 한 자) OCR을 미루고 다 그려진 뒤 첫 캡처에서 한 번 읽는다.
+    화면 전환은 처음 본 캡처에서 한 번만 알리고, 전환 효과가 이어지는 동안 다시 알리지 않는다."""
+    w = make_worker()
+    text = "所以趁早出发吧。趁变成无趣的大人前"
+    base = frame(LABELS)
+    t, reads = 0.0, []
+    assert w._detect_change(thumb_of(base), t)[0] is not None  # 처음 화면
+    w.out.queue.clear()
+    for n in range(1, len(text) + 1):
+        t += 0.2
+        why, dirty = w._detect_change(thumb_of(frame(LABELS + [((100, 500), text[:n])])), t)
+        if why:
+            reads.append((round(t, 1), n))
+    for _ in range(3):  # 다 그려진 뒤 그대로
+        t += 0.2
+        why, _ = w._detect_change(thumb_of(frame(LABELS + [((100, 500), text)])), t)
+        if why:
+            reads.append((round(t, 1), len(text)))
+    # 그리는 동안은 바뀌기 시작한 지 SETTLE_MAX가 지날 때만, 다 그려진 뒤에는 첫 캡처에서 온전한 글로 한 번
+    partial = [r for r in reads if r[1] < len(text)]
+    assert reads[-1][1] == len(text) and len([r for r in reads if r[1] == len(text)]) == 1, reads
+    assert len(partial) <= 2, reads  # 예전에는 그려지는 캡처마다(17번) 읽음
+    assert all(k != "clear" for k, _ in list(w.out.queue)), "글자가 그려지는 것은 화면 전환이 아님"
+
+    # 화면 전환 효과(0.6초 동안 밝아짐): 알림은 처음 한 번, OCR은 멈춘 뒤 한 번
+    w.out.queue.clear()
+    nxt = frame([((300, 300), "开始行动")], bg=(160, 40, 40))
+    whys = []
+    for k, dim in enumerate((0.25, 0.5, 0.75, 1.0, 1.0)):
+        t += 0.2
+        whys.append(w._detect_change(thumb_of((nxt.astype(np.float32) * dim).astype(np.uint8)), t)[0])
+    clears = [p for k, p in list(w.out.queue) if k == "clear"]
+    assert len(clears) == 1 and clears[0][2] is None, clears
+    assert whys == [None, None, None, None, "변화"], whys
 
 
 def test_came_back_without_fade():
