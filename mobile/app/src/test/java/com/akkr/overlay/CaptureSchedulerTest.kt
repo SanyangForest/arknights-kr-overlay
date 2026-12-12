@@ -222,4 +222,16 @@ class CaptureSchedulerTest {
         g.reset()
         assertEquals(0f, g.value(0))
     }
+
+    /** 화면 녹화 방식: 우리 상자가 걸친 칸의 변화는 화면 변화로 세지 않지만, 기억은 갱신한다 */
+    @Test
+    fun motionGridMask() {
+        val a = FloatArray(400) { 100f }
+        val b = FloatArray(400) { i -> if (i < 10) 200f else 100f }
+        val mask = BooleanArray(400) { it < 10 }
+        assertTrue(MotionGrid(400).changed(a, b, 0))
+        val g = MotionGrid(400)
+        assertTrue(!g.changed(a, b, 0, mask))
+        assertTrue(g.value(0) > 0f)
+    }
 }

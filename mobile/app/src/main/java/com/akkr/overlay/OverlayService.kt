@@ -44,8 +44,6 @@ class OverlayService : Service() {
         private const val TAG = "AkkrOverlay"
         private const val CHANNEL = "overlay"
         private const val SETTLE_MS = 300L         // 상자를 띄우고 이만큼 지난 캡처를 그 상자의 기준으로 삼음
-        private const val MOTION_ALPHA = 0.1f      // 칸별 '자주 움직임' 평균의 갱신 비율
-        private const val MOTION_IGNORE = 0.35f    // 이보다 자주 움직이는 칸은 화면 변화로 치지 않음
         private const val GW = Frames.GW
         private const val GH = Frames.GH
         @Volatile var running = false
@@ -77,7 +75,9 @@ class OverlayService : Service() {
     private val gone = ArrayDeque<Gone>()
     private var lastFrame: Bitmap? = null
     private var lastThumb: FloatArray? = null
-    private var motion = FloatArray(GW * GH)
+    // 칸별 '자주 움직임' 기억 (접근성 방식과 같은 MotionGrid: 캡처 간격이 바뀌어도 지난 시간으로 잊음.
+    // 예전에는 캡처마다 10%씩이라 간격을 사용자 설정·바쁜 화면 1초로 늘리자 잊는 속도가 세 배 넘게 느려졌다)
+    private val grid = MotionGrid(GW * GH)
     // 캡처·OCR 시간 규칙은 접근성 방식과 같은 CaptureScheduler (사용자 간격, 멈춘 화면은 덜 자주, 전투처럼 바쁜 화면은
     // 5초에 한 번만 OCR). 예전에는 0.3초 고정 캡처에 전투 내내 1.5초마다 화면 전체를 읽었다 (접근성 방식 0.41에서 고친 것)
     private val sched = CaptureScheduler()
@@ -174,7 +174,7 @@ class OverlayService : Service() {
         lastThumb = null
         lastFrame?.recycle()
         lastFrame = null
-        motion = FloatArray(GW * GH)
+        grid.reset()
         sched.reset(SystemClock.uptimeMillis())
         if (shown.isNotEmpty()) {
             shown = emptyList()
@@ -255,7 +255,13 @@ class OverlayService : Service() {
             sched.textGone(now)
             return
         }
-        val moving = changed(prev, thumb, cellMask(shown.map { it.p.drawn }))
+        // 화면 전환: 옛 화면에서 늘 움직이던 칸(라이브2D 등)을 새 화면에서도 무시하지 않게, 바쁜 화면 기록도 처음부터
+        // (접근성 방식과 같음. 옛 상자는 1번에서 아래 글자가 바뀐 것으로 치워진다)
+        if (MotionGrid.sceneChanged(prev, thumb)) {
+            grid.reset()
+            sched.reset(now)
+        }
+        val moving = grid.changed(prev, thumb, now, cellMask(shown.map { it.p.drawn }))
         if (!sched.shouldRead(now, moving)) return
 
         // 3. 상자를 띄운 채로 읽고, 상자 자리에서 읽힌 글자는 버린다
@@ -311,22 +317,6 @@ class OverlayService : Service() {
             for (y in y0..y1) for (x in x0..x1) m[y * GW + x] = true
         }
         return m
-    }
-
-    /** 상자 밖 화면이 바뀌었나. 칸마다 '자주 움직임'을 기억해 늘 움직이는 칸(라이브2D 등)은 빼고 본다. */
-    private fun changed(a: FloatArray, b: FloatArray, mask: BooleanArray): Boolean {
-        var total = 0f
-        var n = 0
-        var big = 0
-        for (i in a.indices) {
-            val d = abs(a[i] - b[i])
-            motion[i] = motion[i] * (1 - MOTION_ALPHA) + (if (d > 12) MOTION_ALPHA else 0f)
-            if (mask[i] || motion[i] > MOTION_IGNORE) continue
-            total += d
-            n++
-            if (d > 12) big++
-        }
-        return n > 0 && (total / n > 2f || big > maxOf(2f, n * 0.01f))
     }
 
     /**

@@ -176,8 +176,11 @@ class MotionGrid(size: Int) {
     /** 칸별 기억 값 (시험용). */
     fun value(i: Int) = m[i]
 
-    /** 화면이 바뀌었나 (늘 움직이는 칸은 빼고 봄). 칸별 기억도 갱신한다. */
-    fun changed(a: FloatArray, b: FloatArray, now: Long): Boolean {
+    /**
+     * 화면이 바뀌었나 (늘 움직이는 칸은 빼고 봄). 칸별 기억도 갱신한다.
+     * mask: 세지 않을 칸 (화면 녹화 방식은 캡처에 우리 번역 상자가 찍히므로 상자가 걸친 칸). 기억은 그 칸도 갱신한다.
+     */
+    fun changed(a: FloatArray, b: FloatArray, now: Long, mask: BooleanArray? = null): Boolean {
         val dt = if (last == Long.MIN_VALUE) REF_MS else (now - last).coerceIn(0L, 60_000L)
         last = now
         val keep = exp(-dt / TAU_MS)
@@ -188,7 +191,7 @@ class MotionGrid(size: Int) {
         for (i in a.indices) {
             val d = abs(a[i] - b[i])
             m[i] = m[i] * keep + (if (d > DIFF) gain else 0f)
-            if (m[i] > IGNORE) continue
+            if (m[i] > IGNORE || (mask != null && mask[i])) continue
             total += d
             n++
             if (d > DIFF) big++
