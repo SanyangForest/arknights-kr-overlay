@@ -123,39 +123,8 @@ class MainActivity : Activity() {
                 addView(status)
             })
 
-            // 설정: 글자 크기, 화면 읽기 간격
-            root.addView(card().apply {
-                addView(text("글자 크기", 15f, TEXT, bold = true))
-                addView(chips(ReaderService.TEXT_SCALE_CHOICES.sorted(), ::textScalePct, { "$it%" }) { v ->
-                    getSharedPreferences(ReaderService.PREFS, MODE_PRIVATE).edit().putInt(ReaderService.KEY_TEXT_SCALE, v).apply()
-                })
-                addView(text("기본 100%. 새로 뜨는 번역부터 적용돼요.", 12f, DIM))
-                addView(text("화면 읽기 간격", 15f, TEXT, bold = true).apply { setPadding(0, dp(14f), 0, 0) })
-                addView(chips(ReaderService.INTERVAL_CHOICES, ::intervalMs, { seconds(it) }) { v ->
-                    getSharedPreferences(ReaderService.PREFS, MODE_PRIVATE).edit().putInt(ReaderService.KEY_INTERVAL, v).apply()
-                })
-                addView(text("기본 ${seconds(ReaderService.DEFAULT_INTERVAL_MS)}. 길수록 게임 부담이 줄고(버벅임↓), 번역은 조금 늦게 바뀌어요.", 12f, DIM))
-                // 박사 이름 (선택): 대사에 이름이 나오는 문장을 찾고 번역에 그대로 넣는다. 공개 사전에는 이름을 넣지 않으므로
-                // 비워 두면 그 자리를 '박사'로 보여 준다. 이 폰 안(앱 설정)에만 저장
-                addView(text("박사 이름 (선택)", 15f, TEXT, bold = true).apply { setPadding(0, dp(14f), 0, 0) })
-                addView(EditText(this@MainActivity).apply {
-                    setSingleLine()
-                    textSize = 15f
-                    setTextColor(TEXT)
-                    setHintTextColor(DIM)
-                    hint = "게임 속 내 이름"
-                    setText(getSharedPreferences(ReaderService.PREFS, MODE_PRIVATE).getString(ReaderService.KEY_NICKNAME, ""))
-                    addTextChangedListener(object : TextWatcher {
-                        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-                        override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-                        override fun afterTextChanged(s: Editable?) {
-                            getSharedPreferences(ReaderService.PREFS, MODE_PRIVATE).edit()
-                                .putString(ReaderService.KEY_NICKNAME, s?.toString()?.trim().orEmpty()).apply()
-                        }
-                    })
-                })
-                addView(text("대사에 내 이름이 나올 때 번역에 넣어요. 비워 두면 '박사'로 나와요.", 12f, DIM))
-            })
+            // 설정: 글자 크기, 화면 읽기 간격, 박사 이름
+            root.addView(settingsCard())
         } else {
             start = accentButton("2. 번역 시작") { requestCapture() }.apply { isEnabled = false }
             root.addView(card().apply {
@@ -170,6 +139,8 @@ class MainActivity : Activity() {
                     "번역 상자 아래 글자가 바뀌면 그 상자가 사라지고, 화면이 멈추면 새로 번역합니다.\n" +
                     "알림을 누르면 번역이 멈춥니다.", 12f, DIM))
             })
+            // 화면 녹화 방식도 같은 설정을 쓴다 (예전에는 접근성 방식 화면에만 있었음). 간격·이름은 번역을 다시 시작하면 적용
+            root.addView(settingsCard())
         }
         // 알림 권한 (안드로이드 13+): 화면 녹화 방식의 번역 중 알림, 두 방식 모두의 '새 앱' 알림.
         // 예전에는 화면 녹화 방식에서만 물어서, 접근성 방식(14+)에서는 새 앱 알림이 소리 없이 버려졌다
@@ -204,6 +175,40 @@ class MainActivity : Activity() {
     }
 
     private fun dp(v: Float) = (v * resources.displayMetrics.density).toInt()
+
+    /** 설정 칸: 글자 크기, 화면 읽기 간격, 박사 이름 (두 방식 공통) */
+    private fun settingsCard() = card().apply {
+        addView(text("글자 크기", 15f, TEXT, bold = true))
+        addView(chips(ReaderService.TEXT_SCALE_CHOICES.sorted(), ::textScalePct, { "$it%" }) { v ->
+            getSharedPreferences(ReaderService.PREFS, MODE_PRIVATE).edit().putInt(ReaderService.KEY_TEXT_SCALE, v).apply()
+        })
+        addView(text("기본 100%. 새로 뜨는 번역부터 적용돼요.", 12f, DIM))
+        addView(text("화면 읽기 간격", 15f, TEXT, bold = true).apply { setPadding(0, dp(14f), 0, 0) })
+        addView(chips(ReaderService.INTERVAL_CHOICES, ::intervalMs, { seconds(it) }) { v ->
+            getSharedPreferences(ReaderService.PREFS, MODE_PRIVATE).edit().putInt(ReaderService.KEY_INTERVAL, v).apply()
+        })
+        addView(text("기본 ${seconds(ReaderService.DEFAULT_INTERVAL_MS)}. 길수록 게임 부담이 줄고(버벅임↓), 번역은 조금 늦게 바뀌어요.", 12f, DIM))
+        // 박사 이름 (선택): 대사에 이름이 나오는 문장을 찾고 번역에 그대로 넣는다. 공개 사전에는 이름을 넣지 않으므로
+        // 비워 두면 그 자리를 '박사'로 보여 준다. 이 폰 안(앱 설정)에만 저장
+        addView(text("박사 이름 (선택)", 15f, TEXT, bold = true).apply { setPadding(0, dp(14f), 0, 0) })
+        addView(EditText(this@MainActivity).apply {
+            setSingleLine()
+            textSize = 15f
+            setTextColor(TEXT)
+            setHintTextColor(DIM)
+            hint = "게임 속 내 이름"
+            setText(getSharedPreferences(ReaderService.PREFS, MODE_PRIVATE).getString(ReaderService.KEY_NICKNAME, ""))
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: Editable?) {
+                    getSharedPreferences(ReaderService.PREFS, MODE_PRIVATE).edit()
+                        .putString(ReaderService.KEY_NICKNAME, s?.toString()?.trim().orEmpty()).apply()
+                }
+            })
+        })
+        addView(text("대사에 내 이름이 나올 때 번역에 넣어요. 비워 두면 '박사'로 나와요.", 12f, DIM))
+    }
 
     /** 이름 뒤 '을/를': 마지막 글자에 받침이 있으면 '을' ('오버레이를') */
     private fun objectParticle(name: String): String {

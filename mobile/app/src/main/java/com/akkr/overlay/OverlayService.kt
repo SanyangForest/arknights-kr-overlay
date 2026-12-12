@@ -43,9 +43,6 @@ class OverlayService : Service() {
         const val ACTION_STOP = "stop"
         private const val TAG = "AkkrOverlay"
         private const val CHANNEL = "overlay"
-        private const val INTERVAL_MS = 300L       // 화면 확인 간격
-        private const val FORCE_REFRESH_MS = 3000L // 바뀐 게 없어 보여도 이 시간마다 다시 읽음 (숨기지 않으니 깜빡이지 않음)
-        private const val MAX_WAIT_MS = 1500L      // 화면이 계속 움직여도 이만큼 기다렸으면 읽음
         private const val SETTLE_MS = 300L         // 상자를 띄우고 이만큼 지난 캡처를 그 상자의 기준으로 삼음
         private const val MOTION_ALPHA = 0.1f      // 칸별 '자주 움직임' 평균의 갱신 비율
         private const val MOTION_IGNORE = 0.35f    // 이보다 자주 움직이는 칸은 화면 변화로 치지 않음
@@ -81,8 +78,9 @@ class OverlayService : Service() {
     private var lastFrame: Bitmap? = null
     private var lastThumb: FloatArray? = null
     private var motion = FloatArray(GW * GH)
-    private var dirtySince = 0L // 화면이 바뀌기 시작한 때 (0 = 바뀐 것 없음)
-    private var lastOcr = 0L
+    // 캡처·OCR 시간 규칙은 접근성 방식과 같은 CaptureScheduler (사용자 간격, 멈춘 화면은 덜 자주, 전투처럼 바쁜 화면은
+    // 5초에 한 번만 OCR). 예전에는 0.3초 고정 캡처에 전투 내내 1.5초마다 화면 전체를 읽었다 (접근성 방식 0.41에서 고친 것)
+    private val sched = CaptureScheduler()
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -104,7 +102,8 @@ class OverlayService : Service() {
 
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         dict = DictStore.open(this)
-        matcher = Matcher(dict)
+        // 박사 이름은 앱 화면에서 넣은 것 (접근성 방식과 같음, 공개 사전에는 이름이 없음)
+        matcher = Matcher(dict, getSharedPreferences(ReaderService.PREFS, MODE_PRIVATE).getString(ReaderService.KEY_NICKNAME, null).orEmpty().trim())
         pageReader = PageReader(matcher, dict.recruit())
         val mpm = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         projection = mpm.getMediaProjection(code, data).apply {
@@ -173,8 +172,10 @@ class OverlayService : Service() {
         old?.close()
         // 화면이 돌면 좌표가 달라지므로 처음부터
         lastThumb = null
+        lastFrame?.recycle()
         lastFrame = null
         motion = FloatArray(GW * GH)
+        sched.reset(SystemClock.uptimeMillis())
         if (shown.isNotEmpty()) {
             shown = emptyList()
             publish()
@@ -199,14 +200,22 @@ class OverlayService : Service() {
         } catch (e: Exception) {
             Log.w(TAG, "tick", e)
         }
-        bg.postDelayed(::tick, INTERVAL_MS)
+        bg.postDelayed(::tick, sched.nextDelay(SystemClock.uptimeMillis(), captureMs()))
     }
+
+    /** 앱 화면의 '화면 읽기 간격' (접근성 방식과 같은 설정) */
+    private fun captureMs() = getSharedPreferences(ReaderService.PREFS, MODE_PRIVATE)
+        .getInt(ReaderService.KEY_INTERVAL, ReaderService.DEFAULT_INTERVAL_MS).toLong().coerceIn(200L, 5000L)
 
     private fun step() {
         // 화면이 멈춰 있으면 새 캡처가 안 올 수 있으므로 마지막 캡처를 다시 쓴다
         val fresh = grab()
-        val frame = fresh ?: lastFrame ?: return
-        lastFrame = frame
+        if (fresh != null) {
+            // 화면 크기 그림(약 10MB): GC를 기다리지 않고 바로 돌려준다 (지난 캡처는 이제 아무도 쥐고 있지 않음)
+            lastFrame?.recycle()
+            lastFrame = fresh
+        }
+        val frame = lastFrame ?: return
         val now = SystemClock.uptimeMillis()
 
         // 1. 상자 아래 글자가 바뀌었으면 그 상자를 치운다 (드러난 글자는 다음 차례에 읽음)
@@ -232,7 +241,7 @@ class OverlayService : Service() {
             for (s in keep) if (removed.any { RectF.intersects(it.p.drawn, s.p.drawn) }) s.ref = null
             shown = keep
             publish()
-            if (dirtySince == 0L) dirtySince = now
+            sched.textGone(now)
             lastThumb = null
             Log.d(TAG, "치움 ${removed.size}: ${removed.joinToString { it.p.item.zh.take(12) }}")
             return
@@ -243,19 +252,17 @@ class OverlayService : Service() {
         val prev = lastThumb
         lastThumb = thumb
         if (prev == null) {
-            if (dirtySince == 0L) dirtySince = now
+            sched.textGone(now)
             return
         }
         val moving = changed(prev, thumb, cellMask(shown.map { it.p.drawn }))
-        if (moving && dirtySince == 0L) dirtySince = now
-        val settled = dirtySince != 0L && (!moving || now - dirtySince >= MAX_WAIT_MS)
-        if (!settled && now - lastOcr < FORCE_REFRESH_MS) return
+        if (!sched.shouldRead(now, moving)) return
 
         // 3. 상자를 띄운 채로 읽고, 상자 자리에서 읽힌 글자는 버린다
-        dirtySince = 0L
-        lastOcr = now
         val covered = shown.map { RectF(it.p.drawn).apply { inset(-4f, -4f) } }
         val items = pageReader.read(frame, covered, shown.map { it.p.item })
+        // 읽은 글 목록이 직전과 같으면 강제로 다시 읽는 간격이 늘어난다
+        sched.onRead(items.map { it.zh }.sorted().hashCode())
         if (items.isEmpty()) return
         val shownAt = SystemClock.uptimeMillis()
         val added = items.map { item ->
@@ -286,7 +293,9 @@ class OverlayService : Service() {
         val rowPad = plane.rowStride - plane.pixelStride * img.width
         val bmp = Bitmap.createBitmap(img.width + rowPad / plane.pixelStride, img.height, Bitmap.Config.ARGB_8888)
         bmp.copyPixelsFromBuffer(plane.buffer)
-        return if (rowPad == 0) bmp else Bitmap.createBitmap(bmp, 0, 0, img.width, img.height)
+        if (rowPad == 0) return bmp
+        // 줄 여백을 뺀 사본을 만들고 여백 포함 그림은 바로 돌려준다
+        return Bitmap.createBitmap(bmp, 0, 0, img.width, img.height).also { bmp.recycle() }
     }
 
     /** 번역 상자가 걸친 칸 (상자 자체가 바뀌는 것은 화면 변화가 아님). */
