@@ -7,7 +7,8 @@
   skel(key, zh, ko)       숫자·변수를 #로 바꾼 틀 → 원문 틀, 번역 틀 (숫자 채우기용)
   rev(rkey, key)          짧은 문장(24자 이하)의 거꾸로 쓴 키: 첫 글자를 틀리게 읽은 OCR도 끝 글자로 후보를 찾음
   aliases(screen, ocr, zh) 화면별 OCR 오독 → 원래 문구 (ocr_aliases.tsv)
-  meta(k, v)              만든 시각, 문장 수, 박사 이름(overlay/settings.json의 nickname)
+  meta(k, v)              만든 시각, 문장 수 등. 'nickname'은 늘 빈 값: 이 사전은 공개 릴리스로 올라가므로
+                          PC의 박사 이름(overlay/settings.json)을 넣지 않는다 (예전 판에 들어가 공개됐던 것을 빈 값 패치로 지움)
   recruit_tags(id, zh, ko)          공개모집 태그 (out/recruit.json, build_recruit.py가 만듦)
   recruit_ops(id, ko, rarity, tags) 모집 가능 오퍼레이터, tags는 쉼표로 이은 태그 id
   recruit_rule(k, v)                시간별 등급 범위('times': '분,최저,최고' 줄), 특별 태그('special': '태그=등급')
@@ -72,7 +73,9 @@ def main():
     else:
         print("공개모집 데이터 없음 (python build_recruit.py <게임 데이터>를 먼저 실행)")
     db.executemany("INSERT INTO meta VALUES (?, ?)", [
-        ("built", time.strftime("%Y-%m-%d %H:%M")), ("entries", str(len(m.table))), ("skel", str(len(m.skel))), ("nickname", m.nickname or ""),
+        ("built", time.strftime("%Y-%m-%d %H:%M")), ("entries", str(len(m.table))), ("skel", str(len(m.skel))),
+        # 박사 이름은 넣지 않는다 (공개 릴리스로 나감). 줄을 빼지 않고 빈 값으로 두어야 패치가 폰에 남은 옛 이름을 덮어 지운다
+        ("nickname", ""),
         # 흘러가는 안내 문구 (overlay/marquee.tsv): 화면 끝에서 잘린 조각도 전체 문장으로 번역
         ("marquee", "\n".join(f for f in m.marquee if f in m.table)),
         # 오퍼레이터 이름 (채용 결과 '직군 + 이름' 규칙에서 이름이 오퍼레이터인지 확인)

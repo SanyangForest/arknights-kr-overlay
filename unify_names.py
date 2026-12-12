@@ -4,9 +4,16 @@
 받침이 달라지면 바로 뒤 조사(은/는, 이/가, 을/를, 과/와, 으로/로)도 맞춘다.
 정한 표기와 근거는 chunks/NAME_NOTES.md 참고.
 
-사용법: python unify_names.py [--dry]
+규칙이 공식 표기를 거꾸로 덮어쓰지 않게, 적용 전에 규칙마다 out/dict_zh_ko.tsv의 공식 문장(i18n/excel/story)에서
+원문이 든 문장의 번역에 바꿀 표기(old)와 정한 표기(fixed)가 몇 번 나오는지 센다. 공식이 old를 더 많이 쓰면
+그 규칙은 거부하고 보고한다 (예전에 고해 차량→고해차, 암갑수→록아머비스트처럼 공식과 반대로 바꾼 규칙이 있었음).
+또 한 줄의 원문에 다른 용어가 있고 그 용어의 공식 번역이 old와 같으면 그 줄에서는 바꾸지 않는다
+(邪魔 '붕괴체'→'데몬' 규칙이 같은 줄의 坍缩体(공식 '붕괴체')까지 데몬으로 바꿨던 일).
+
+사용법: python unify_names.py [--dry] [--files 'claude_content_*.tsv']   (--files 기본: claude_*.tsv)
 """
 
+import argparse
 import sys
 from pathlib import Path
 
@@ -17,10 +24,15 @@ ROOT = Path(__file__).parent
 # (원문, 바꿀 표기, 정한 표기). 긴 표기를 먼저 둔다.
 RULES = [
     ("大铁屯", "대철 마을", "대철둔"),
+    # 위기 협약 '涤墨作战': KR 52.12.0 공식 표기 '적묵 작전'
+    ("涤墨", "세묵", "적묵"),
+    ("涤墨", "척묵", "적묵"),
     ("大涌泉镇", "대용천 마을", "큰 용솟는 샘물 마을"),
     ("太阳谷", "태양 계곡", "선밸리"),
     ("鼷兽", "생쥐 짐승", "무스비스트"),
-    ("泡影国", "물거품 나라", "포영국"),
+    # 泡影国: 공식 '호우에이국' (공식 문장 124개 중 113개). 예전 규칙은 공식에 없는 '포영국'으로 바꿨다
+    ("泡影国", "물거품 나라", "호우에이국"),
+    ("泡影国", "포영국", "호우에이국"),
     ("黑流", "흑류 수해", "블랙 플로우 수해"),
     ("黑流", "흑류", "블랙 플로우"),
     # 통합 전략 6 '沉沦者的黑流树海': 공식 한국어가 없어 나무위키 표기를 따름 (문서 '침몰자의 블랙 플로우')
@@ -37,12 +49,14 @@ RULES = [
     ("猎犬Proto", "하운드 Proto", "사냥개 Proto"),
     ("访客", "방문자", "방문객"),
     ("埃斯特菲尼娅", "에스테피니아", "에스테파니아"),
-    ("告解车", "고해 차량", "고해차"),
+    # 告解车: 공식 '고해 차량' (공식 문장 57개 모두). 예전 규칙은 거꾸로 '고해차'로 바꿨다
+    ("告解车", "고해차", "고해 차량"),
     ("兽主", "짐승의 주인", "비스트 아리스토크랫"),
     # 생물 이름은 공식 '~비스트' 계열 표기로 (term_rules.tsv 참고)
     ("牙兽", "아수", "터스크비스트"),
     ("裂兽", "찢개수", "맹글러비스트"),
-    ("岩甲兽", "암갑수", "록아머비스트"),
+    # 岩甲兽: 공식 '암갑수' (공식 문장 14개 모두). 예전 규칙은 거꾸로 새로 정한 '록아머비스트'로 바꿨다
+    ("岩甲兽", "록아머비스트", "암갑수"),
     ("钳兽", "집게 짐승", "글룸핀서"),
     ("角跳兽", "뿔뛰기 짐승", "레포리비스트"),
     ("牧兽", "목축 짐승", "스톡비스트"),
@@ -62,7 +76,7 @@ RULES = [
     ("钳兽", "집게 비스트", "글룸핀서"),
     ("鳞兽", "비늘짐승", "린수"),
     ("绒绒兽", "융융수", "벨벳비스트"),
-    ("岩甲兽", "바위갑옷 짐승", "록아머비스트"),
+    ("岩甲兽", "바위갑옷 짐승", "암갑수"),
     ("兽亲转学生", "동물 친구 전학생", "비스트 스튜어드 전학생"),
     ("特别课外活动部", "특별 과외 활동부", "특별과외활동부"),
     # 일반 단어(새, 짐승, 친구)로 옮겨진 생물 이름. 문맥을 보고 한 줄씩 정한 것
@@ -89,7 +103,8 @@ RULES = [
     ("罗德岛采集基站", "로도스 아일랜드 채집 기지국", "채집기지"),
     ("临时采集基站", "임시 채집 기지국", "임시 채집기지"),
     ("采集基站", "채집 기지국", "채집기지"),
-    ("通讯基站", "통신 기지국", "통신기지"),
+    # 通讯基站은 공식도 갈림: 생息演算 건물 이름은 '통신기지', 스토리는 '통신 기지국'·'통신 기지'(공식 문장에서 '통신 기지국' 12번,
+    # '통신기지' 5번). 문맥을 모르고 한쪽으로 몰면 공식과 어긋나므로 규칙을 두지 않는다
     ("核心能源基站", "핵심 에너지 기지국", "코어 에너지 스테이션"),
     ("整箱的医疗用品", "상자째 의료용품", "의료용품 상자"),
     ("整箱的饮料", "상자째 음료", "음료 상자"),
@@ -206,10 +221,11 @@ RULES = [
     ("卸石", "채석 인부", "석재 운반 노동자"),
     ("卸石", "채석 죄수", "석재 운반 죄수"),
     ("斯密特", "늙은 슈미트", "스미트 영감"),
+    # 焰狐龙梓兰: 공식 '염호룡 오키드' (공식 문장 8개 모두). 예전엔 나무위키 '음양인 오키드'로 바꿨다
+    ("焰狐龙梓兰", "화염 호룡 오키드", "염호룡 오키드"),
+    ("焰狐龙梓兰", "타마미츠네 오키드", "염호룡 오키드"),
+    ("焰狐龙梓兰", "음양인 오키드", "염호룡 오키드"),
     # 나무위키 표기 (오퍼레이터 문서). 스킬·재능 이름 자체는 extra/community_namu.tsv, 여기는 문장 속 인용
-    ("焰狐龙梓兰", "화염 호룡 오키드", "음양인 오키드"),
-    ("焰狐龙梓兰", "타마미츠네 오키드", "음양인 오키드"),
-    ("焰狐龙梓兰", "염호룡 오키드", "음양인 오키드"),
     ("焰狐龙", "화염 호룡", "염호룡"),
     ("“冲蚀”", "'침식'", "'부식'"),
     ("“与海为敌”", "'바다를 적으로'", "'바다에 맞서서'"),
@@ -296,11 +312,95 @@ def replace_name(ko, old, new):
         i = k
 
 
+OFFICIAL_SOURCES = {"i18n", "excel", "story"}
+DICT_TSV = ROOT / "out" / "dict_zh_ko.tsv"
+
+
+def load_official(path=DICT_TSV):
+    """build_dict.py가 만든 사전에서 공식 문장(출처에 i18n/excel/story가 있는 줄)만: [(zh, ko)]."""
+    rows = []
+    with open(path, encoding="utf-8", newline="") as f:
+        next(f)
+        for line in f:
+            cols = line.rstrip("\n").split("\t")
+            if len(cols) >= 4 and not OFFICIAL_SOURCES.isdisjoint(cols[3].split(",")):
+                rows.append((unesc(cols[0]), unesc(cols[1])))
+    return rows
+
+
+def shadow_terms(official, rules):
+    """old 표기 → 공식 번역이 바로 그 old인 다른 원문 용어들 (坍缩体 → '붕괴체' 같은 것)."""
+    olds = {old for _, old, _ in rules}
+    out = {}
+    for zh, ko in official:
+        if ko.strip() in olds:
+            out.setdefault(ko.strip(), []).append(zh)
+    return out
+
+
+def shadowed(zh, term, old, shadows):
+    """이 줄의 old가 다른 용어의 공식 번역일 수 있으면 True (그 줄에서는 이 규칙을 쓰지 않음)."""
+    return any(t != term and t in zh for t in shadows.get(old, ()))
+
+
+def count_forms(ko, old, fixed):
+    """번역에서 old와 fixed가 나온 수. 한쪽이 다른 쪽 안에 든 경우(자모레스/자모레스크)는 겹친 것을 빼고 센다."""
+    n_old = ko.replace(fixed, "\0").count(old) if old in fixed else ko.count(old)
+    n_fixed = ko.replace(old, "\0").count(fixed) if fixed in old else ko.count(fixed)
+    return n_old, n_fixed
+
+
+UNSEEN_MIN = 5  # 원문이 공식 문장에 이만큼 넘게 나오는데 정한 표기가 한 번도 없으면 '확인 필요'로 알림
+
+
+def validate(official, rules, shadows):
+    """규칙마다 공식 문장에서 (old 수, fixed 수)를 세어, 공식이 old를 더 쓰는 규칙을 골라낸다.
+    돌려주는 값: (받아들인 규칙, [(규칙, old 수, fixed 수)] 거부한 것, [(규칙, 공식 문장 수)] 확인 필요).
+    확인 필요: 공식이 old도 fixed도 아닌 제3의 표기를 쓰는 경우 (예전 泡影国 '포영국' 규칙, 공식은 '호우에이국').
+    문맥 규칙(累计获得 → 도면)도 걸리므로 거부하지 않고 알리기만 한다."""
+    terms = sorted({t for t, _, _ in rules})
+    rows_by_term = {t: [] for t in terms}
+    for zh, ko in official:
+        for t in terms:
+            if t in zh:
+                rows_by_term[t].append((zh, ko))
+    ok, rejected, unseen = [], [], []
+    for rule in rules:
+        term, old, fixed = rule
+        n_old = n_fixed = 0
+        for zh, ko in rows_by_term[term]:
+            if shadowed(zh, term, old, shadows):
+                continue
+            a, b = count_forms(ko, old, fixed)
+            n_old += a
+            n_fixed += b
+        (rejected.append((rule, n_old, n_fixed)) if n_old > n_fixed else ok.append(rule))
+        if n_fixed == 0 and len(rows_by_term[term]) >= UNSEEN_MIN:
+            unseen.append((rule, len(rows_by_term[term])))
+    return ok, rejected, unseen
+
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
-    dry = "--dry" in sys.argv
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--dry", action="store_true", help="파일을 고치지 않고 바뀔 줄만 보임")
+    ap.add_argument("--files", default="claude_*.tsv", help="extra/ 안에서 고칠 파일 (glob)")
+    a = ap.parse_args()
+    dry = a.dry
+    if not DICT_TSV.exists():
+        sys.exit(f"{DICT_TSV}가 없어 규칙을 공식 문장과 대조할 수 없습니다 (build_dict.py를 먼저 실행)")
+    official = load_official()
+    shadows = shadow_terms(official, RULES)
+    rules, rejected, unseen = validate(official, RULES, shadows)
+    print(f"자체 검증: 규칙 {len(RULES)}개를 공식 문장 {len(official):,}개와 대조, 거부 {len(rejected)}개")
+    for (term, old, fixed), n_old, n_fixed in rejected:
+        print(f"  거부: {term} '{old}'→'{fixed}' (공식 문장에서 '{old}' {n_old}번, '{fixed}' {n_fixed}번)")
+    for (term, old, fixed), n in unseen:
+        print(f"  확인 필요(적용은 함): {term} '{old}'→'{fixed}' — 원문이 든 공식 문장 {n}개에 '{fixed}'가 한 번도 없음")
     total = 0
-    for tsv in sorted((ROOT / "extra").glob("claude_*.tsv")):
+    per_rule = {}
+    skipped = 0
+    for tsv in sorted((ROOT / "extra").glob(a.files)):
         lines = tsv.read_text(encoding="utf-8").split("\n")
         changed = 0
         for n, line in enumerate(lines[1:], 1):
@@ -309,9 +409,15 @@ def main():
                 continue
             zh, ko = unesc(cols[0]), unesc(cols[1])
             new = ko
-            for term, old, fixed in RULES:
+            for term, old, fixed in rules:
                 if term in zh and old in new:
-                    new = replace_name(new, old, fixed)
+                    if shadowed(zh, term, old, shadows):
+                        skipped += 1
+                        continue
+                    newer = replace_name(new, old, fixed)
+                    if newer != new:
+                        per_rule[(term, old, fixed)] = per_rule.get((term, old, fixed), 0) + 1
+                    new = newer
             if new != ko:
                 if dry and changed < 3:
                     print(f"  {ko[:60]!r}\n→ {new[:60]!r}")
@@ -323,6 +429,10 @@ def main():
             total += changed
             if not dry:
                 tsv.write_text("\n".join(lines), encoding="utf-8")
+    for (term, old, fixed), n in sorted(per_rule.items(), key=lambda x: -x[1]):
+        print(f"  규칙 {term} '{old}'→'{fixed}': {n}줄")
+    if skipped:
+        print(f"  다른 용어의 공식 번역이라 건너뜀: {skipped}곳")
     print(f"합계 {total}줄" + (" (미리보기)" if dry else ""))
 
 

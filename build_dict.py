@@ -54,6 +54,11 @@ TERM_MAX_LEN = 16
 
 SOURCE_PRIORITY = {"i18n": 0, "excel": 1, "story": 2, "template": 3, "bracket": 4, "community": 5, "claude": 6}
 
+# 한섭은 아직 내지 않은 콘텐츠의 번역 자리에 '(( 더미 텍스트 ))'('(( 더미 텍스트 11 ))', '(( 더미텍스트 ))')를 넣어 둔다.
+# 이것을 번역으로 받으면 화면에 그대로 뜨고, 숫자 틀(7天后刷新 → #天后刷新)까지 더미가 차지해 같은 틀의 공식 번역을 가린다.
+# 그래서 짝으로 받지 않고 번역 필요(untranslated)로 남긴다. 게임에 보이는 것은 extra/ui_fixes.tsv에 직접 번역
+DUMMY_KO = re.compile(r"^\(\(\s*더미\s*텍스트[\s\d]*\)\)$")
+
 
 def needs_translation(s):
     return isinstance(s, str) and HAN.search(s) is not None
@@ -84,6 +89,10 @@ class Collector:
         # 한국 서버 미사용 자리표시자. 영문 자체는 정상 번역일 수 있음 (예: 灰烬 → Ash)
         if ko.startswith("UNUSED"):
             self.stats[f"{source}:rejected_unlocalized"] += 1
+            self.miss(zh, where)
+            return
+        if DUMMY_KO.match(ko.strip()):
+            self.stats[f"{source}:rejected_dummy"] += 1
             self.miss(zh, where)
             return
         if not placeholders_match(zh, ko):
@@ -419,11 +428,11 @@ def write_outputs(col, out, root):
             col.sources[zh]["bracket"] += 1
 
     # 추가 번역 (extra/*.tsv): 공식 번역이 없는 항목에만 넣는다.
-    # 커뮤니티 표기(community_*)를 직접 번역(claude_*)보다 먼저 넣어서 우선한다.
+    # 커뮤니티 표기(community_*)를 직접 번역(claude_*, ui_fixes.tsv 등 나머지)보다 먼저 넣어서 우선한다.
     extra = sorted((t for t in Path(__file__).with_name("extra").glob("*.tsv") if t.name != "override.tsv"),
                    key=lambda p: (not p.name.startswith("community"), p.name))
     for tsv in extra:
-        kind = "claude" if tsv.name.startswith("claude") else "community"
+        kind = "community" if tsv.name.startswith("community") else "claude"
         with open(tsv, encoding="utf-8", newline="") as f:
             for row in csv.DictReader(f, delimiter="\t", quoting=csv.QUOTE_NONE):
                 zh = unesc(row["zh"])
@@ -497,7 +506,7 @@ def write_outputs(col, out, root):
         f"| └ 숫자 패턴으로 채움 | {by_src['template']:,} |",
         f"| └ 공식 문장 속 괄호 이름 | {by_src['bracket']:,} |",
         f"| └ 커뮤니티 표기 (extra/community_*) | {by_src['community']:,} |",
-        f"| └ 직접 번역 (extra/claude_*) | {by_src['claude']:,} |",
+        f"| └ 직접 번역 (extra/claude_*, ui_fixes) | {by_src['claude']:,} |",
         f"| 번역이 여러 개인 항목 (conflicts.tsv) | {len(conflicts):,} |",
         f"| 숫자 패턴 (템플릿) | {len(templates):,} |",
         f"| 용어집 (glossary.tsv) | {len(known_terms):,} |",

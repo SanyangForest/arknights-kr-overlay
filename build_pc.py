@@ -12,6 +12,8 @@ data/pc.db는 마지막으로 올린 판(tmp/published/pc-<판>.db, update.json 
   - overlay/settings.json(박사 이름), 로그, captures/, overlay/data/(보유 오퍼레이터·창고·낱말장)
   - MAA 아이템 템플릿(AGPL): 창고 인식은 꺼진 채로 나감
   - 학습용 도구·녹화 화면 (tools/ocrtrain)
+다 묶은 뒤 privacy_check.py로 폴더와 zip(exe 속 PYZ 모듈까지)을 검사한다. 코드 설명문 예시에 들어간 박사 이름이
+exe에 묶여 나간 적이 있어서다. 걸리면 0이 아닌 코드로 끝나니 그 결과물은 나눠 주지 않는다.
 """
 
 import argparse
@@ -171,6 +173,11 @@ def main():
         # 파일 이름은 영문: GitHub 릴리스가 한글 파일 이름을 지워 '-pc-….zip'이 됐음
         z = shutil.make_archive(str(DIST / f"ak-kr-overlay-pc-{APP_VERSION}"), "zip", DIST, NAME)
         print(f"압축: {z} ({Path(z).stat().st_size / 1e6:.0f}MB)")
+    # 결과물에 박사 이름이 들어가지 않았는지 (zip을 만들었으면 zip이 폴더 내용을 모두 담으므로 zip만 봄)
+    import privacy_check
+    code = privacy_check.check([Path(z)] if not a.no_zip else [target])
+    if code:
+        sys.exit("개인정보 검사에 걸려(또는 못 읽어) 이 결과물은 나눠 주면 안 됩니다. 위 파일에서 박사 이름을 뺀 뒤 다시 묶으세요.")
 
 
 if __name__ == "__main__":

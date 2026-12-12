@@ -11,6 +11,14 @@ GitHub 릴리스로 올린 뒤, 앱이 확인하는 update.json을 고쳐 커밋
   python publish_update.py --apk 경로       앱을 빌드하지 않고 이 APK를 올림 (versionCode가 바뀐 경우)
   python publish_update.py --no-pc         PC 배포판 사전 묶음(pc.db)은 빼고
   python publish_update.py --pc-app        PC 배포판 zip도 새로 만들어 올림 (overlay/updater.py APP_VERSION이 바뀌었을 때)
+  python publish_update.py --skip-tests    사전을 만든 뒤의 시험(폰 JVM 시험, overlay/test_*.py)을 건너뜀
+  python publish_update.py --allow-dirty   사전·매처 쪽에 커밋 안 된 변경이 있어도 올림
+
+올리기 전 지키는 것:
+  - 사전에 영향을 주는 파일(extra/, unify_names.py, build_dict.py, mobile/, overlay/matcher.py)에 커밋 안 된 변경이 있으면
+    멈춘다. 올린 사전을 어떤 원본으로 만들었는지 git으로 되짚을 수 없게 되기 때문 (--allow-dirty로 무시).
+  - 사전을 만든 직후 시험을 돌려, 실패하면 멈춘다 (--skip-tests로 건너뜀).
+  - 올릴 사본의 meta.nickname을 비우고, 올릴 파일 전부를 privacy_check.py로 검사해 박사 이름이 있으면 멈춘다.
 
 PC 배포판(build_pc.py)의 자동 업데이트도 함께: out/의 사전·대본·게임 표를 pc.db로 묶어(build_pcdb.py) 지난번 것과의
 패치를 올리고 update.json "pc"에 적는다. 전체 pc.db.gz(약 100MB)는 처음이거나 전체를 올린 뒤 패치가 PC_FULL_EVERY개
@@ -92,6 +100,46 @@ def build_apk() -> Path:
     return APK_OUT
 
 
+# 커밋 안 된 변경이 있으면 올리기 전에 멈출 곳 (사전 내용·매칭을 바꾸는 원본)
+# 사전 내용을 정하는 원본만 (앱 코드는 사전과 무관: 폰 앱을 고치는 중이라고 사전 올리기를 막지 않음. 검토에서 찾음)
+DICT_SOURCES = ["extra", "unify_names.py", "build_dict.py", "term_rules.tsv", "mobile/export_dict.py", "mobile/make_patch.py",
+                "overlay/matcher.py", "overlay/ocr_aliases.tsv", "overlay/marquee.tsv"]
+
+
+def dirty_sources() -> list[str] | None:
+    """DICT_SOURCES 중 커밋 안 된 변경 (git status 줄). git을 못 돌리면 None."""
+    try:
+        r = subprocess.run(["git", "-c", f"safe.directory={ROOT.as_posix()}", "status", "--porcelain", "--", *DICT_SOURCES],
+                           cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
+    except OSError:  # git을 못 찾음
+        return None
+    return [l for l in r.stdout.splitlines() if l.strip()] if r.returncode == 0 else None
+
+
+def run_tests() -> None:
+    """새 사전으로 시험: 폰 JVM 시험(assets/dict.db를 읽어 PC판과 같은 답인지 등), PC 공개모집·매처 시험.
+    gradle은 --offline: 올리는 중에 의존성을 새로 받지 않는다 (받아야 하면 시험이 실패해 알려 줌)."""
+    run([MOBILE / "gradlew.bat", "--offline", "testDebugUnitTest"], cwd=MOBILE, env={**os.environ, **GRADLE_ENV})
+    for name in ("test_recruit.py", "test_matcher.py"):
+        t = ROOT / "overlay" / name
+        if t.exists():
+            run([VENV_PY, t], cwd=t.parent)
+
+
+def clear_nickname(db: Path) -> None:
+    """올릴 사본의 meta.nickname을 빈 값으로. 예전 판(~202612072208)에는 PC의 박사 이름이 들어가 공개됐으므로,
+    줄을 지우지 않고 빈 값으로 두어 패치에 실리게 한다 (폰은 패치를 붙이면서 남아 있던 이름도 지워짐).
+    secure_delete: 옛 값이 SQLite 빈 자리에 바이트로 남지 않게 0으로 덮는다."""
+    import sqlite3
+    c = sqlite3.connect(db)
+    try:
+        c.execute("PRAGMA secure_delete = ON")
+        with c:
+            c.execute("UPDATE meta SET v = '' WHERE k = 'nickname'")
+    finally:
+        c.close()
+
+
 def table_meta(db: Path) -> dict:
     import sqlite3
     c = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True)
@@ -110,7 +158,21 @@ def main():
     ap.add_argument("--apk", type=Path)
     ap.add_argument("--no-pc", action="store_true")
     ap.add_argument("--pc-app", action="store_true")
+    ap.add_argument("--skip-tests", action="store_true")
+    ap.add_argument("--allow-dirty", action="store_true")
     a = ap.parse_args()
+
+    # 0) 사전 원본에 커밋 안 된 변경이 있으면 멈춤 (export가 assets를 바꾸기 전에 본다)
+    dirty = dirty_sources()
+    if dirty is None or dirty:
+        print("경고: " + ("git 상태를 읽지 못했습니다." if dirty is None else
+                          "사전 원본에 커밋 안 된 변경이 있습니다 (올린 사전을 git으로 되짚을 수 없게 됨):"))
+        for line in (dirty or [])[:20]:
+            print("   ", line)
+        if len(dirty or []) > 20:
+            print(f"    … 외 {len(dirty) - 20}개")
+        if not a.allow_dirty:
+            sys.exit("커밋한 뒤 다시 하거나, 그대로 올리려면 --allow-dirty")
 
     prev = json.loads(UPDATE_JSON.read_text(encoding="utf-8")) if UPDATE_JSON.exists() else {}
     prev_dict, prev_apk = prev.get("dict") or {}, prev.get("apk") or {}
@@ -123,6 +185,13 @@ def main():
         if not ASSET.exists() or ASSET.stat().st_mtime <= before:
             sys.exit("사전이 새로 만들어지지 않았습니다 (export_dict.py 출력 확인)")
 
+    # 1-2) 시험: 새 사전이 PC판과 같은 답을 내는지, 공개모집·매처가 그대로인지 (실패하면 올리지 않음)
+    if not a.skip_tests:
+        try:
+            run_tests()
+        except subprocess.CalledProcessError as e:
+            sys.exit(f"시험 실패로 멈춥니다 ({e.cmd[-1] if e.cmd else ''}). 고친 뒤 다시 하거나 --skip-tests")
+
     # 2) 이번 판 번호 (yyyyMMddHHmm, 지난 판보다 커야 함) → 올릴 사본에 찍기
     ver = time.strftime("%Y%m%d%H%M")
     if prev_dict.get("version") and int(ver) <= int(prev_dict["version"]):
@@ -130,6 +199,7 @@ def main():
     PUB.mkdir(parents=True, exist_ok=True)
     new_db = PUB / f"dict-{ver}.db"
     shutil.copyfile(ASSET, new_db)
+    clear_nickname(new_db)  # --no-export로 예전 export가 만든 사전을 올릴 때도 이름이 나가지 않게
     make_patch.stamp(new_db, ver)
 
     # 3) 지난번에 올린 사전과의 패치 + 전체 사전 (패치는 적용해 보고 같은지 확인까지)
@@ -277,6 +347,11 @@ def main():
     elif prev_pc_app:
         upd["pc_app"] = prev_pc_app
 
+    # 4-2) 올릴 파일 전부에 박사 이름이 있는지 (압축·exe 속까지). 걸리면 올리지 않는다 (시험 삼아 돌릴 때도 같이 봄)
+    import privacy_check
+    if privacy_check.check(files) != 0:
+        sys.exit("개인정보 검사에 걸려(또는 못 읽어) 올리지 않습니다. 위 파일에서 박사 이름을 뺀 뒤 다시 하세요.")
+
     if a.dry_run:
         out = PUB / "update.dry-run.json"
         out.write_text(json.dumps(upd, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -296,6 +371,7 @@ def main():
     # 6) 정리: 다음 패치에 쓸 이번 사전과 그 앞 사전만 남김. 사전 넣은 오프라인 빌드도 이번 판 번호를 갖게 assets에도 찍음
     if upload_dict:
         make_patch.stamp(ASSET, ver)
+        clear_nickname(ASSET)  # 로컬 assets 사본도 이름을 비워 둔다 (-PbundleDict 오프라인 APK에 같이 나가지 않게)
         keep = {new_db.name, f"dict-{prev_ver}.db"}
         for f in PUB.glob("dict-*.db"):
             if f.name not in keep:
