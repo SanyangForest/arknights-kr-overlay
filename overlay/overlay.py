@@ -999,12 +999,18 @@ class Worker(threading.Thread):
         - 4한자 이하의 짧은 줄이 윗줄 문장의 끝 ('快点。'): 대사가 두 번 번역되지 않게
         - 따로 찾은 문장이 윗줄 문장 안에 이미 들어 있는 조각 ('一定生命值' → 'HP', '我方单位的技力恢复速度降低')
         윗줄은 자기 글이 문장 전체보다 짧은 문단 첫 줄(또는 그 꼬리)일 때만: 따로 있는 라벨을 삼키지 않게.
+        문단 상자 안에 통째로 든 줄도 같이 본다 (같은 줄 조각을 이어 문단 상자가 이 줄까지 덮음: 한 글자씩 그려지는
+        스테이지 설명 안의 '发起“梦境通讯”'이 문단 번역 위에 따로 라벨로 떴음).
         """
         text = m["text"]
         for it in items:
             gap = box[1] - it["box"][3]
-            if not (-m["line_h"] * 0.5 <= gap < m["line_h"] * 1.5 and it["box"][0] - m["line_h"] * 2 <= box[2]
-                    and box[0] <= it["box"][2]):
+            below = (-m["line_h"] * 0.5 <= gap < m["line_h"] * 1.5 and it["box"][0] - m["line_h"] * 2 <= box[2]
+                     and box[0] <= it["box"][2])
+            pad = m["line_h"] * 0.5  # OCR 상자 끝은 줄마다 몇 px씩 다름
+            inside = (it["box"][0] - pad <= box[0] and box[2] <= it["box"][2] + pad
+                      and it["box"][1] - pad <= box[1] and box[3] <= it["box"][3] + pad)
+            if not (below or inside):
                 continue
             full = it.get("full_zh") or ""
             if not full or not self.matcher.is_tail_of(text, full):

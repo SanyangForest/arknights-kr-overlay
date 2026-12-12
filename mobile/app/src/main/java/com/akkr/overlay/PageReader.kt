@@ -40,9 +40,14 @@ class PageReader(private val matcher: Matcher, private val recruit: Recruit? = n
             // 윗줄에서 문장 전체를 이미 번역했으면 줄바꿈된 꼬리는 원문만 가린다 (꼬리도 원래 문장을 이어받음)
             val above = (olds + items).lastOrNull { u ->
                 val gap = blk.box.top - u.box.bottom
-                gap >= -blk.lineH * 0.5f && gap < blk.lineH * 1.5f &&
+                // 문단 상자 안에 통째로 든 줄도 (PC판 _end_of_above와 같음: 같은 줄 조각을 이어 문단 상자가 이 줄까지 덮음,
+                // 한 글자씩 그려지는 스테이지 설명 안의 '发起“梦境通讯”'이 문단 번역 위에 따로 라벨로 떴음)
+                val pad = blk.lineH * 0.5f
+                val inside = u.box.left - pad <= blk.box.left && blk.box.right <= u.box.right + pad &&
+                    u.box.top - pad <= blk.box.top && blk.box.bottom <= u.box.bottom + pad
+                (inside || gap >= -blk.lineH * 0.5f && gap < blk.lineH * 1.5f &&
                     // 윗줄 상자는 OCR이 빼먹은 머리 '……' 폭만큼 오른쪽에서 시작할 수 있다 (아랫줄 '了。'은 줄 맨 앞)
-                    u.box.left - blk.lineH * 2f <= blk.box.right && blk.box.left <= u.box.right && matcher.isTailOf(blk.text, u.zh)
+                    u.box.left - blk.lineH * 2f <= blk.box.right && blk.box.left <= u.box.right) && matcher.isTailOf(blk.text, u.zh)
             }
             // 짧은 마지막 줄이 사전에 따로 있어도('快点.') 윗줄 문장의 끝이면 꼬리로 본다 (대사가 두 번 번역되지 않게)
             // 따로 찾은 번역이 윗줄 문장 안에 이미 들어 있는 조각이어도('（期间可随时停止技能）') 꼬리로 본다 (두 번 보이지 않게)

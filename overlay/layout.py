@@ -55,8 +55,9 @@ def _join_same_line(boxes, can_continue):
                 continue
             overlap = min(m["y1"], b["y1"]) - max(m["y0"], b["y0"])
             gap = b["x0"] - m["x1"]
-            # OCR 상자는 옆 상자와 글자 반 개 정도 겹치기도 함
-            if overlap > 0.5 * min(h, m["y1"] - m["y0"]) and -h * 0.6 <= gap < h * 2 \
+            # OCR 상자는 옆 상자와 글자 반~한 개 정도 겹치기도 함 (위수 협의 설명 첫 줄 '…20层，' + '使自身及周围四'이
+            # 12px(글자 0.7개) 겹쳐 잇지 못하고 문단 전체가 번역 없이 남았음). 이은 문장이 사전 앞부분일 때만 잇는다
+            if overlap > 0.5 * min(h, m["y1"] - m["y0"]) and -h * 1.0 <= gap < h * 2 \
                     and can_continue(m["text"] + b["text"]):
                 m["text"] += b["text"]
                 m["x1"], m["y0"], m["y1"] = b["x1"], min(m["y0"], b["y0"]), max(m["y1"], b["y1"])
@@ -65,6 +66,24 @@ def _join_same_line(boxes, can_continue):
         else:
             out.append(dict(b))
     return out
+
+
+def _reading_order(boxes):
+    """위에서 아래로, 같은 줄(가운데 높이가 글자 반 높이 안)끼리는 왼쪽부터.
+
+    y0만으로 줄 세우면 같은 줄의 오른쪽 조각이 1px 위에 있다고 먼저 처리돼, 왼쪽 조각이 붙기 전에 문단에서 떨어져 나갔음
+    (위수 협의 효과 설명 셋째 줄 '员平均承担：' y0=302 / '【坚守】干员受到伤害时…' y0=301).
+    """
+    out, row, row_cy = [], [], 0.0
+    for b in sorted(boxes, key=lambda b: (b["y0"], b["x0"])):
+        cy = (b["y0"] + b["y1"]) / 2
+        if row and abs(cy - row_cy) > 0.5 * min(b["lh"], row[0]["lh"]):
+            out += sorted(row, key=lambda r: r["x0"])
+            row = []
+        if not row:
+            row_cy = cy
+        row.append(b)
+    return out + sorted(row, key=lambda r: r["x0"])
 
 
 def merge_lines(items, screen_w, can_continue=None, is_entry=None, known=None, is_noise=None):
@@ -77,15 +96,24 @@ def merge_lines(items, screen_w, can_continue=None, is_entry=None, known=None, i
     가운데 정렬 말풍선의 짧은 끝줄('吗？')은 윗줄 폭 안에 있고 이은 문장이 사전에 있으면 합친다.
     is_entry가 있으면, 각각 사전에 그대로 있는 두 줄은 이은 문장이 사전에 없는 한 넓어도 합치지 않는다
     (배너의 '寻访现已开放' / '特定干员出率上升').
-    known이 있으면, 합친 문장을 사전에서 못 찾을 때 원래 줄들로 되돌린다
+    known이 있으면, 합친 문장을 사전에서 못 찾을 때 찾을 수 있는 가장 긴 앞부분까지만 잇고 나머지 줄은 다시 합쳐 본다
     (스탯 표의 '生命上限 1888' 아래 '攻击'처럼 이어 붙이면 둘 다 번역을 못 하는 경우).
     is_noise: 아이콘+숫자 잡음 줄('区835') 판정. 없으면 사전 쪽(can_continue가 있을 때) matcher의 것을 쓴다.
     """
     if is_noise is None and can_continue is not None:
         from matcher import Matcher
         is_noise = Matcher.is_noise
-    boxes = _join_same_line([to_box(i) for i in items], can_continue)
-    boxes.sort(key=lambda b: (b["y0"], b["x0"]))
+    boxes = _reading_order(_join_same_line([to_box(i) for i in items], can_continue))
+    return _merge_boxes(boxes, screen_w, can_continue, is_entry, known, is_noise)
+
+
+def _snap(m):
+    """합치는 중인 문단의 지금 모습 (사전에서 못 찾으면 이 앞부분으로 되돌림)."""
+    return {k: (list(v) if k in ("parts", "lhs") else v) for k, v in m.items() if k != "snaps"}
+
+
+def _merge_boxes(boxes, screen_w, can_continue, is_entry, known, is_noise):
+    """merge_lines의 몸통: 읽는 순서로 놓인 상자들을 문단으로 합친다."""
     merged = []
     for b in boxes:
         lh = b["lh"]
@@ -109,6 +137,17 @@ def merge_lines(items, screen_w, can_continue=None, is_entry=None, known=None, i
             # 긴 줄은 OCR 상자가 기울어 실제 글자보다 두 배 높게 잡혀 위아래 상자가 크게 겹치기 때문 (말풍선)
             dy = cy - m["last_cy"]
             unit = min(lh, last_lh)
+            # 여러 줄 문단의 마지막 줄을 OCR이 둘로 쪼갠 오른쪽 조각: 이은 문장이 사전 앞부분일 때만 그 줄에 잇는다
+            # (한 줄짜리는 _join_same_line이 이미 봄. 문단 중간 줄 조각은 그 줄만으로는 사전 앞부분이 아니라 못 이었음)
+            gap = b["x0"] - m["last_x1"]
+            if (m["n_lines"] > 1 and abs(dy) < 0.5 * unit and -unit <= gap < unit * 2 and 0.7 < ratio < 1.45
+                    and can_continue and can_continue(m["text"] + b["text"])):
+                m["text"] += b["text"]
+                m["x1"], m["y1"] = max(m["x1"], b["x1"]), max(m["y1"], b["y1"])
+                m["last_x1"] = b["x1"]
+                m["parts"].append(b)
+                m["snaps"].append(_snap(m))
+                break
             below = 0.6 * unit <= dy <= 2.2 * max(lh, last_lh)
             if not below:
                 continue
@@ -144,17 +183,27 @@ def merge_lines(items, screen_w, can_continue=None, is_entry=None, known=None, i
                 m["n_lines"] += 1
                 m["vertical"] = False
                 m["parts"].append(b)
+                m["snaps"].append(_snap(m))
                 break
         else:
             merged.append({**b, "last_y0": b["y0"], "last_x1": b["x1"], "last_cy": cy, "last_lh": lh,
                            "last_cx": (b["x0"] + b["x1"]) / 2, "line_h": lh, "lhs": [lh], "n_lines": 1, "parts": [b],
-                           "noise": b_noise})
+                           "noise": b_noise, "snaps": []})
     if known:
         out = []
         for m in merged:
-            if m["n_lines"] > 1 and not known(m["text"]):
-                out.extend({**b, "line_h": b["lh"], "n_lines": 1} for b in m["parts"])
-            else:
+            if len(m["parts"]) == 1 or known(m["text"]):
                 out.append(m)
+                continue
+            # 이은 문장을 사전에서 못 찾음: 찾을 수 있는 가장 긴 앞부분까지만 잇고, 남은 줄은 다시 합쳐 본다.
+            # 예전에는 모든 줄을 낱낱이 되돌려, 맞게 이은 앞부분까지 잃었다 (스테이지 설명 '所以趁早出发吧…于你。我方单位…'을
+            # 한 글자씩 그리는 중에 조각 몇 개가 덜 그려져 이은 문장 전체는 못 찾고, 첫 줄만 남았음)
+            keep = next((sn for sn in reversed(m["snaps"][:-1]) if known(sn["text"])), None)
+            first = keep or {**m["parts"][0], "line_h": m["parts"][0]["lh"], "n_lines": 1}
+            out.append(first)
+            out.extend(_merge_boxes(m["parts"][len(first.get("parts", [None])):], screen_w, can_continue, is_entry,
+                                    known, is_noise))
         merged = out
+    for m in merged:
+        m.pop("snaps", None)
     return merged
