@@ -165,11 +165,28 @@ def text_color(bg, fg=None):
     return (255, 255, 255) if lum(bg) < 140 else (17, 17, 17)
 
 
+def outline_for(fg, bg, size):
+    """글자 둘레 그림자 (굵기 px, RGBA 색). 필요 없으면 None.
+
+    글자색과 바탕이 RGB로 가까울 때만 (거리 110 미만, text_color와 같은 잣대). 예전에는 밝기 차(45 미만)만 봐서
+    어두운 바탕의 빨강 '规程等级16'(235,1,35 / 37,28,35)처럼 색으로 뚜렷한 글자에도 2px 흰 테두리를 둘러 글자가 뭉개졌다.
+    굵기는 크기에 비례해 1px 안팎(24px마다 1px). 색은 바탕 쪽으로 더 밀어낸 반투명 (글자가 바탕보다 밝으면 검정, 어두우면 흰색):
+    예전처럼 어두운 바탕에 흰 테두리면 글자가 굵고 번져 보였다.
+    """
+    if sum((a - b) ** 2 for a, b in zip(fg, bg)) ** 0.5 >= 110:
+        return None
+    return max(1, round(size / 24)), ((0, 0, 0, 120) if lum(fg) >= lum(bg) else (255, 255, 255, 120))
+
+
 def fit_item(it, font_for):
-    """(글자 크기, 줄 목록): 오른쪽 빈 공간에 왼쪽으로 비켜설 수 있는 폭(room_l)까지 더해 맞춘다."""
+    """(글자 크기, 줄 목록): 오른쪽 빈 공간에 왼쪽으로 비켜설 수 있는 폭(room_l)까지 더해 맞춘다.
+
+    room_l도 따로 넘긴다: 둘레 배경을 잰 항목(room_l 있음)은 짧은 라벨도 배경이 이어지는 만큼 넓힐 수 있다 (fit.layout).
+    """
     aw, ah = it["avail"]
-    return layout(it["ko"], it["box"], it["line_h"], aw + it.get("room_l", 0), ah, font_for,
-                  it.get("vertical", False), it.get("ink"))
+    room_l = it.get("room_l")
+    return layout(it["ko"], it["box"], it["line_h"], aw + (room_l or 0), ah, font_for,
+                  it.get("vertical", False), it.get("ink"), room_l=room_l)
 
 
 def place_x(it, tx, text_w):
@@ -213,7 +230,7 @@ def natural_layers(it):
 
     배경 조각(층 0)을 모든 항목에서 먼저 그리고 글자(층 1)를 그 위에 그린다: 조각 가장자리가 이웃 번역의 글자를
     가리지 않게 ('현재' 조각이 바로 아래 '임무 완료' 윗부분을 지웠음).
-    짧은 라벨(버튼·탭)은 원문 자리 가운데에, 긴 글은 원문 왼쪽에 맞춘다. 배경과 글자색이 비슷하면 얇은 테두리.
+    짧은 라벨(버튼·탭)은 원문 자리 가운데에, 긴 글은 원문 왼쪽에 맞춘다. 배경과 글자색이 비슷하면 얇은 그림자 (outline_for).
     """
     x0, y0, x1, y1 = it["box"]
     patch, (px, py) = it["patch"]
@@ -234,10 +251,9 @@ def natural_layers(it):
     tx = place_x(it, x0 + ((x1 - x0) - text_w) // 2 if short else x0, text_w)
     bg = tuple(it["bg"])
     fg = text_color(bg, it.get("fg"))
-    o = 2 if abs(lum(fg) - lum(bg)) < 45 else 0  # 밝기가 비슷할 때만 테두리 (색으로만 구별되는 글자: 회색 위 빨강 등)
+    o, edge = outline_for(fg, bg, size) or (0, None)
     img = Image.new("RGBA", (text_w + o * 2 + 2, text_h + o * 2 + 2), (0, 0, 0, 0))
     d = ImageDraw.Draw(img, "RGBA")
-    edge = (0, 0, 0, 170) if lum(bg) >= 128 else (255, 255, 255, 170)
     for i, line in enumerate(lines):
         pos = (o + (((text_w - f.measure(line)) // 2) if short else 0), o + i * f.linespace)
         d.text(pos, line, font=f.font, fill=fg + (255,), **({"stroke_width": o, "stroke_fill": edge} if o else {}))
@@ -360,13 +376,12 @@ class LayeredWindow:
         w, h = img.size
         if self.size != (w, h):
             self._alloc(w, h)
-        a = np.asarray(img, dtype=np.uint16)
-        alpha = a[..., 3:4]
-        # UpdateLayeredWindow는 색에 투명도를 미리 곱한(premultiplied) BGRA를 받는다
-        bgra = np.empty((h, w, 4), dtype=np.uint8)
-        bgra[..., :3] = (a[..., 2::-1] * alpha // 255).astype(np.uint8)
-        bgra[..., 3] = alpha[..., 0]
-        ctypes.memmove(self.bits, bgra.ctypes.data, bgra.nbytes)
+        # UpdateLayeredWindow는 색에 투명도를 미리 곱한(premultiplied) BGRA를 받는다.
+        # PIL의 'RGBa'(미리 곱한 RGBA)를 BGRa 순서로 꺼내면 한 번에 된다: 예전 numpy uint16 곱셈은 1920x1080에서
+        # 44~114ms로 Tk 스레드를 멈췄고, 이것은 4~5배 빠르다. 완전 불투명·투명 픽셀은 바이트가 같고,
+        # 반투명 픽셀은 PIL이 반올림해 예전(버림)과 1 차이까지 난다
+        data = img.convert("RGBa").tobytes("raw", "BGRa")
+        ctypes.memmove(self.bits, data, len(data))
         ok = self._update(x, y, w, h)
         if not ok:
             # 실패하면 창이 그림 대신 Tk 기본 회색 바탕으로 보여 게임을 통째로 가린다 (관리자 권한 실행에서 겪음).
