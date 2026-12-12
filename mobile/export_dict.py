@@ -5,6 +5,8 @@
 
   entries(key, ko)        정규화한 원문 → 화면에 보일 번역 (서식 태그 지움)
   skel(key, zh, ko)       숫자·변수를 #로 바꾼 틀 → 원문 틀, 번역 틀 (숫자 채우기용)
+  skel_line(key, zh, ko)  여러 줄 항목의 줄별 숫자 틀 (PC판 skel_line: 첫 줄만 보이는 맹약 설명 등)
+  titles(key)             한 글자 오독 교정에 쓰는 고유명사 (PC판 _title의 이름 목록, 정규화한 키)
   rev(rkey, key)          짧은 문장(24자 이하)의 거꾸로 쓴 키: 첫 글자를 틀리게 읽은 OCR도 끝 글자로 후보를 찾음
   aliases(screen, ocr, zh) 화면별 OCR 오독 → 원래 문구 (ocr_aliases.tsv)
   meta(k, v)              만든 시각, 문장 수 등. 'nickname'은 늘 빈 값: 이 사전은 공개 릴리스로 올라가므로
@@ -47,6 +49,8 @@ def main():
         CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT) WITHOUT ROWID;
         CREATE TABLE levels (key TEXT PRIMARY KEY, sets TEXT NOT NULL) WITHOUT ROWID;
         CREATE TABLE skel_multi (key TEXT PRIMARY KEY) WITHOUT ROWID;
+        CREATE TABLE skel_line (key TEXT PRIMARY KEY, zh TEXT NOT NULL, ko TEXT NOT NULL) WITHOUT ROWID;
+        CREATE TABLE titles (key TEXT PRIMARY KEY) WITHOUT ROWID;
         CREATE TABLE recruit_tags (id INTEGER PRIMARY KEY, zh TEXT NOT NULL, ko TEXT NOT NULL);
         CREATE TABLE recruit_ops (id TEXT PRIMARY KEY, ko TEXT NOT NULL, rarity INTEGER NOT NULL, tags TEXT NOT NULL) WITHOUT ROWID;
         CREATE TABLE recruit_rule (k TEXT PRIMARY KEY, v TEXT NOT NULL) WITHOUT ROWID;
@@ -61,6 +65,10 @@ def main():
         (k, "\n".join(",".join(f"{n}={float(v)!r}" for n, v in vals.items()) for vals in sets))
         for k, sets in m.levels.items()))
     db.executemany("INSERT INTO skel_multi VALUES (?)", ((k,) for k in m.skel_multi))
+    db.executemany("INSERT INTO skel_line VALUES (?, ?, ?)",
+                   ((k, TAG.sub("", zh), display(ko)) for k, (zh, ko) in m.skel_line.items()))
+    # PC판 _index_titles가 색인한 이름들 (사전에 있는 것만): 폰은 후보를 사전에서 찾고 이 표로 이름인지 확인한다
+    db.executemany("INSERT OR IGNORE INTO titles VALUES (?)", ((k,) for ks in m.title_sub.values() for k in ks))
     recruit = ROOT / "out" / "recruit.json"
     if recruit.exists():
         r = json.loads(recruit.read_text(encoding="utf-8"))

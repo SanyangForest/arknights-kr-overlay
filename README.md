@@ -68,27 +68,56 @@ python publish_update.py
 
 ```json
 {
+  "format": 1,
+  "repo": "SanyangForest/arknights-kr-overlay",
   "dict": {
-    "version": "202611140100",
+    "version": "202611140100", "built": "…", "entries": 412345,
     "full": {"url": "…/dict-202611140100.db.gz", "sha256": "…", "size": 65170223, "db_size": 164990976},
     "patches": [{"from": "202611130000", "to": "202611140100", "url": "…", "sha256": "…", "size": 1108}],
     "min_patch_from": "202611130000"
   },
-  "apk": {"versionCode": 34, "versionName": "0.34", "url": "…/akkr-overlay-0.34.apk", "sha256": "…", "size": 16338722}
+  "apk": {"versionCode": 34, "versionName": "0.34", "url": "…/akkr-overlay-0.34.apk", "sha256": "…", "size": 16338722},
+  "pc": {"version": "…", "built": "…", "entries": 0, "full": {"…": "…"}, "patches": [], "min_patch_from": "…"},
+  "pc_app": {"version": "0.2", "url": "…/ak-kr-overlay-pc-0.2.zip", "sha256": "…", "size": 0, "page": "…"}
 }
 ```
 
+- `dict`는 휴대폰 사전, `pc`는 PC 배포판 사전(`data/pc.db`)입니다. 둘 다 패치 사슬이 실패하거나 전체의 절반을 넘으면 전체를 받습니다.
+- PC 배포판은 게임이 켜져 있으면 받기·적용을 게임을 끈 뒤로 미룹니다.
+
 ## 앱 빌드
 
-`mobile/`에서 (JDK 21, 안드로이드 SDK):
+`mobile/`에서 (JDK 21, 안드로이드 SDK). 환경 변수 세 개가 필요합니다:
 
 ```
+set JAVA_HOME=D:\Android\jdk-21
+set ANDROID_HOME=D:\Android\Sdk
+set GRADLE_USER_HOME=D:\Android\.gradle
 gradlew testDebugUnitTest assembleRelease
 ```
 
 - 기본 APK에는 사전이 들어 있지 않습니다 (약 16MB, 첫 실행 때 받음). 인터넷 없이 쓸 APK는 `-PbundleDict=true`.
 - 업데이트 주소를 바꿔 시험하려면 `-PupdateUrl=http://127.0.0.1:8765/update.json` (`adb reverse tcp:8765 tcp:8765`로 PC의 시험 서버에 연결).
-- `testDebugUnitTest`는 휴대폰 번역 로직이 PC판과 같은 결과를 내는지 녹화해 둔 OCR 줄로 비교합니다.
+- `testDebugUnitTest`의 MatcherParityTest는 녹화해 둔 OCR 줄(`src/test/resources/cases.tsv`)을 휴대폰 Matcher로 찾아
+  PC판 결과와 비교합니다. `cases.tsv`의 기대값은 `python mobile/make_cases.py`가 지금 PC Matcher로 다시 만들고,
+  알고 받아들인 차이는 `parity_known.tsv`에 이유와 함께 적습니다 (그 밖의 차이가 하나라도 있으면 실패).
+
+## 시험 (PC)
+
+인터넷·게임 없이 돌아갑니다. 실패가 하나라도 있으면 종료 코드 1.
+
+```
+cd overlay
+..\.venv\Scripts\python.exe test_matcher.py       # 사전 찾기·줄 합치기 사례 (확신하며 틀리는 번역)
+..\.venv\Scripts\python.exe test_fit.py           # 글자 크기 고르기
+..\.venv\Scripts\python.exe test_screen_flow.py   # 상자 관리 (화면 전환·기억·늦은 결과)
+..\.venv\Scripts\python.exe test_recruit.py       # 공개모집 조합
+..\.venv\Scripts\python.exe test_updater.py       # PC 자동 업데이트 (로컬 시험 서버)
+cd ..
+.venv\Scripts\python.exe test_check_update.py    # 게임 데이터 새 판 확인 (임시 저장소)
+.venv\Scripts\python.exe test_build_story.py     # 스토리 파일 번호 고정
+.venv\Scripts\python.exe privacy_check.py <파일·폴더>   # 올리기 전 박사 이름 검사 (publish_update·build_pc가 자동으로 돌림)
+```
 
 ## 알림
 

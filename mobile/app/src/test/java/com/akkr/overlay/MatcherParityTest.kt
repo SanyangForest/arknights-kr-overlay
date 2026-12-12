@@ -32,13 +32,31 @@ class JdbcDict(path: String) : Dict {
             Triple(it.getString(1), it.getString(2), it.getString(3))
         }.firstOrNull()
     override fun bucket(head: String, minLen: Int, maxLen: Int, limit: Int) =
-        query("SELECT key, ko FROM entries WHERE key>=? AND key<? AND length(key) BETWEEN $minLen AND $maxLen LIMIT $limit", head, upper(head)) {
+        query("SELECT key, ko FROM entries WHERE key>=? AND key<? AND length(key) BETWEEN $minLen AND $maxLen ORDER BY key LIMIT $limit", head, upper(head)) {
             it.getString(1) to it.getString(2)
         }
     override fun skelBucket(head: String, minLen: Int, maxLen: Int, limit: Int) =
-        query("SELECT key, zh, ko FROM skel WHERE key>=? AND key<? AND length(key) BETWEEN $minLen AND $maxLen LIMIT $limit", head, upper(head)) {
+        query("SELECT key, zh, ko FROM skel WHERE key>=? AND key<? AND length(key) BETWEEN $minLen AND $maxLen ORDER BY key LIMIT $limit", head, upper(head)) {
             Triple(it.getString(1), it.getString(2), it.getString(3))
         }
+    override fun prefixKeys(head: String, minLen: Int, limit: Int) =
+        query("SELECT key FROM (SELECT key FROM entries WHERE key>=? AND key<? ORDER BY key LIMIT $limit) WHERE length(key) >= $minLen", head, upper(head)) {
+            it.getString(1)
+        }
+    override fun skelPrefixKeys(head: String, minLen: Int, limit: Int) =
+        query("SELECT key FROM (SELECT key FROM skel WHERE key>=? AND key<? ORDER BY key LIMIT $limit) WHERE length(key) >= $minLen", head, upper(head)) {
+            it.getString(1)
+        }
+    private val skelKeyList by lazy { query("SELECT key FROM skel ORDER BY key") { it.getString(1) } }
+    override fun skelKeys() = skelKeyList
+    override fun skelLine(key: String) = query("SELECT zh, ko FROM skel_line WHERE key=?", key) { it.getString(1) to it.getString(2) }.firstOrNull()
+    override fun skelLineBucket(head: String, limit: Int) =
+        query("SELECT key, zh, ko FROM skel_line WHERE key>=? AND key<? ORDER BY key LIMIT $limit", head, upper(head)) {
+            Triple(it.getString(1), it.getString(2), it.getString(3))
+        }
+    override fun isTitle(key: String) = query("SELECT 1 FROM titles WHERE key=?", key) { it.getInt(1) }.isNotEmpty()
+    override fun containing(q: String, limit: Int) =
+        query("SELECT key, ko FROM entries WHERE instr(key, ?) > 0 LIMIT $limit", q) { it.getString(1) to it.getString(2) }
     override fun suffixBucket(tail: String, minLen: Int, maxLen: Int, limit: Int): List<Pair<String, String>> {
         val r = tail.reversed()
         return query(
@@ -58,7 +76,11 @@ class JdbcDict(path: String) : Dict {
 
 /**
  * 휴대폰판 Matcher가 PC판과 같은 번역을 내는지: 녹화에서 실제로 읽힌 OCR 문구(cases.tsv, PC판 결과 포함)로 비교.
- * PC판에만 있는 규칙(로고, 화면별 별칭, 괄호 틀 등)으로 찾은 것은 따로 센다.
+ * cases.tsv는 mobile/make_cases.py가 지금 PC판 Matcher로 다시 만든다 (PC판 규칙을 고친 뒤 돌릴 것).
+ *
+ * 핵심 규칙(PC판이 못 찾음, 또는 아래 core 방식으로 찾음)의 결과는 모두 같아야 한다. 일부러 다른 것은
+ * parity_known.tsv(원문 \t 까닭)에 적어 둔다. 거기 없는 차이가 생기거나, 적어 둔 줄이 더는 다르지 않으면 실패.
+ * 그 밖의 방식(segment·split·title·template·edge 등)은 번역 문구만 다를 수 있어 세기만 한다.
  */
 class MatcherParityTest {
     @Test
@@ -67,23 +89,40 @@ class MatcherParityTest {
         // cases.tsv의 박사 이름 대사는 실제 이름 대신 TESTDOC으로 적어 둔다 (공개 저장소에 이름이 남지 않게)
         val m = Matcher(JdbcDict(db.absolutePath), TEST_NICKNAME)
         val core = setOf("exact", "prefix", "number", "confuse", "fuzzy", "fuzzy_number", "fuzzy_prefix", "icon", "alias", "rule", "logo")
+        val known = resource("parity_known.tsv").filter { it.isNotBlank() && !it.startsWith("# ") }.associate { line ->
+            val cols = line.split('\t')
+            assertTrue("parity_known.tsv: 까닭이 없는 줄: $line", cols.size >= 2 && cols[1].isNotBlank())
+            cols[0] to cols[1]
+        }
         var same = 0; var coreTotal = 0; var coreSame = 0; var total = 0
         val diffs = mutableListOf<String>()
-        javaClass.classLoader!!.getResourceAsStream("cases.tsv")!!.bufferedReader().forEachLine { line ->
+        val unexpected = mutableListOf<String>()
+        val stale = known.keys.toMutableSet()
+        for (line in resource("cases.tsv")) {
             val (text, how, ko) = line.split('\t').let { Triple(it[0], it.getOrElse(1) { "" }, it.getOrElse(2) { "" }) }
-            val got = m.lookup(text)?.ko?.replace('\n', ' ') ?: ""
+            val got = m.lookup(text)?.let { "${it.how}\t${it.ko.replace('\n', ' ')}" } ?: "\t"
             total++
-            val ok = got == ko
+            val ok = got.substringAfter('\t') == ko
             if (ok) same++
+            // 핵심 밖 방식의 차이도 검토용으로 적는다 (시험은 실패하지 않음)
+            if (!ok && how.isNotEmpty() && how !in core) diffs += "other\t$how\t$text\tPC=$ko\tPHONE=${got.replace("\t", " ").trim()}"
             if (how.isEmpty() || how in core) {
                 coreTotal++
-                if (ok) coreSame++ else diffs += "$how\t$text\tPC=$ko\tPHONE=$got"
+                if (ok) coreSame++
+                else {
+                    val row = "$how\t$text\tPC=$ko\tPHONE=${got.replace("\t", " ").trim()}"
+                    if (stale.remove(text)) diffs += "known\t$row" else { diffs += "NEW\t$row"; unexpected += row }
+                }
             }
         }
         File("build/parity_diffs.tsv").writeText(diffs.joinToString("\n"))
-        println("전체 $same/$total 같음, 핵심 규칙 $coreSame/$coreTotal 같음 (다른 것: build/parity_diffs.tsv)")
-        assertTrue("핵심 규칙 일치율이 너무 낮음", coreSame >= coreTotal * 0.9)
+        println("전체 $same/$total 같음, 핵심 규칙 $coreSame/$coreTotal 같음, 알려진 차이 ${known.size - stale.size}개 (다른 것: build/parity_diffs.tsv)")
+        assertTrue("parity_known.tsv에 없는 핵심 규칙 차이 ${unexpected.size}개:\n" + unexpected.joinToString("\n"), unexpected.isEmpty())
+        assertTrue("parity_known.tsv에 있지만 이제 PC판과 같은 줄 (지울 것): $stale", stale.isEmpty())
     }
+
+    private fun resource(name: String): List<String> =
+        javaClass.classLoader!!.getResourceAsStream(name)!!.bufferedReader().readLines()
 
     /**
      * 공개 사전에서 박사 이름(meta nickname)을 뺀 뒤: 이름을 모르면 그 자리를 '박사'로.
@@ -148,7 +187,7 @@ class MatcherParityTest {
             "155古堡笔记MAX" to "155 고성의 노트 MAX", "进入主题》》" to null, "深蓝记录录仪" to null, "採素者的银凇止境," to null,
             "公开招募干员寻访采购中心" to null,
             "《冻土与火种》网页活动奖励发放" to null, "2026「感谢庆典」直播奖励" to "2026 「감사 축제」 방송 보상",
-            "其12废都安保派驻" to null, "发电站1" to "발전소", "宿舍M0" to "숙소",
+            "发电站1" to "발전소", "宿舍M0" to "숙소",
             "|2026「感谢庆典」直播奖励" to "2026 「감사 축제」 방송 보상", "|2026-10-26 25日后过期15000" to null,
             "利余10" to "남은 10", "聚台剂" to "중합제",
             "利余可放置角包:3" to "배치 가능 인원: 3",
@@ -162,6 +201,12 @@ class MatcherParityTest {
             if (got == null || (want != null && got.ko != want)) misses += text
         }
         assertTrue("번역 못 한 것: $misses", misses.isEmpty())
+        // PC판처럼 추측하지 않는 것: 덩어리 번역은 숫자 옆 한 글자('其')를 버리고 나머지만 번역하지 않는다 (2026-12 PC판 규칙 이식)
+        for (text in listOf("其12废都安保派驻")) {
+            val got = m.lookup(text)
+            println("$text → ${got?.how} ${got?.ko}")
+            assertTrue("$text: 번역하지 않아야 함 (${got?.ko})", got == null)
+        }
     }
 
     /** 채용 결과 '직군 + 이름' (2026-11-15 PC 공개모집 시험에서 읽힌 것) */
@@ -193,7 +238,7 @@ class MatcherParityTest {
         val m = Matcher(JdbcDict(File("src/main/assets/dict.db").absolutePath))
         val cases = listOf(
             "作战结束时间2026/11/2203:59" to "작전 종료 시간 2026/11/22 03:59",
-            "1天后解锁" to "1일 후 해금",
+            "1天后解锁" to "1일 후 개방",  // PC판과 같음: 비슷한 숫자 틀 '{0}后解锁' + 화면의 단위
             "攻击造成法术伤害；遂成法术伤害时附带11%的灼燃损伤；停止攻击。" to "공격 시 마법 대미지를 줌; 마법 대미지를 줄 때 11%의 소각 손상을 추가로 줌",
             "被同波次的多个“簇火”命中时，后续“簇火”" to "같은 파동의 '떨기불' 여러 개에 맞으면 이후 '떨기불'의 피해가 ?로 감소",
         )
@@ -208,5 +253,72 @@ class MatcherParityTest {
         // OCR이 날짜를 뭉개 읽은 것은 비슷한 문장의 다른 날짜(2023/01/07)를 보여 주지 않는다
         val garbled = m.lookup("战结束时间：2026/11/22:0359")?.ko.orEmpty()
         assertTrue("다른 날짜가 나옴: $garbled", "2023" !in garbled)
+    }
+
+    /**
+     * PC판 overlay/test_matcher.py의 사전 찾기 검사를 폰 Matcher로 (2026-12 PC판 규칙 이식).
+     * 번역 문구 전체가 아니라 PC판 시험과 같은 조건(숫자·낱말이 있고 없음)으로 본다.
+     */
+    @Test
+    fun pcRules() {
+        val m = Matcher(JdbcDict(File("src/main/assets/dict.db").absolutePath), TEST_NICKNAME)
+        val fails = mutableListOf<String>()
+        fun check(text: String, why: String, ok: (Matcher.Hit?, String) -> Boolean) {
+            val hit = m.lookup(text)
+            val ko = hit?.ko.orEmpty()
+            println("$text → ${hit?.how} $ko")
+            if (!ok(hit, ko)) fails += "$why: $text → ${hit?.how} $ko"
+        }
+        // '%'를 '9'로 읽은 숫자 고치기는 사전 틀의 같은 자리가 '%'일 때만
+        check("攻击力+39%，攻击速度+40", "'+39%'는 그대로") { _, ko -> "+39%" in ko && "+3%" !in ko }
+        check("【叙拉古】干员部署后攻击速度+59，持续49秒（受层数影响）", "공격 속도 '+59'는 %가 아님") { _, ko -> "+59" in ko && "+5%" !in ko }
+        check("攻击力+399，攻击速度+40", "'+399'(틀 자리가 %)는 '+39%'") { _, ko -> "+39%" in ko && "+40" in ko }
+        check("攻击力+259", "'+259'는 '+25%'") { _, ko -> "+25%" in ko }
+        for (text in listOf("效果：攻击力+259", "特性：攻击力+259")) check(text, "라벨이 붙어도 '+25%'") { _, ko -> "+25%" in ko && "+259" !in ko }
+        // 숫자 틀이 통째로 맞으면 같은 수치로 시작하는 긴 설명문보다 그쪽
+        check("攻击力+50%", "'공격력 +50%'만") { _, ko -> ko == "공격력 +50%" }
+        // 숫자 지키기 (라벨+문장 나눠 찾기, 앞 두 글자 떼기에서 숫자가 사라졌음)
+        for ((text, num) in listOf("获得1资金" to "1", "等级16本局信息" to "16", "招募6个重装干员" to "6")) {
+            check(text, "숫자 $num") { hit, ko -> hit != null && num in ko }
+        }
+        check("作战结束时间，2026/11/2203:59", "종료 시간") { _, ko -> "03:59" in ko && "2026/11/22" in ko }
+        // 실제로 쓰이는 낱말을 다른 이름으로 고치지 않음, 부정 글자
+        check("特定干员", "'特定干员' ≠ 스페셜리스트") { _, ko -> "스페셜리스트" !in ko }
+        check("<获得时>", "'<获得时>' ≠ 획득 시간") { _, ko -> "획득 시간" !in ko }
+        check("是那样的。", "'是那样的。' ≠ '그런 게 아니라'") { _, ko -> "아니라" !in ko }
+        check("特种干员", "완전 일치") { _, ko -> ko == "스페셜리스트" }
+        check("从林症结", "한 글자 오독 교정은 유지") { hit, _ -> hit?.zh == "丛林症结" }
+        // '(( 더미 텍스트 ))' 번역은 쓰지 않음
+        for (text in listOf("3天后刷新", "希望上限+3")) check(text, "더미 텍스트가 아님") { hit, ko -> hit != null && "더미" !in ko }
+        check("视想博物馆", "폴리비전 박물관") { _, ko -> ko == "폴리비전 박물관" }
+        check("乌尔比", "잘린 이름") { _, ko -> ko == "울피아누스" }
+        check("理想城", "이상적인 도시") { _, ko -> ko == "이상적인 도시" }
+        check("<第三段>", "번역 안 함") { hit, _ -> hit == null }
+        check("技能开启时普通攻击会造成法不伤害", "'术'을 '不'로 읽은 오타는 부정 글자로 보지 않음") { _, ko -> "마법 대미지" in ko }
+        check("确认准备吗？当前尚有未使用的指令，确认不使用指令进入战斗吗？本局不再提", "뒤에 붙은 다음 줄의 '不'은 세지 않음") { _, ko -> ko.startsWith("준비를 확정") }
+        check("<战斗中>【伊比利亚】每叠加2层，本干员攻击力+1", "줄 끝에서 잘린 '+1'은 '+1%'") { _, ko -> "+1%" in ko }
+        check("<战斗中>部署时【阿戈尔】盟约每叠加20", "뒤가 다른 틀의 숫자를 보이지 않음") { _, ko -> "10회" !in ko }
+        check("攻击力+45%，停止攻击并专心", "숫자 한가운데를 자르지 않음") { _, ko -> "+45 " !in ko }
+        check("手动触发022秒", "앞자리 0") { _, ko -> "22초" in ko }
+        check("予愿安洁莉娜攻击628", "스탯 줄이 다른 설명문으로 가지 않음") { _, ko -> "대미지" !in ko && "628" in ko }
+        // 숫자는 순서가 아니라 값·앞뒤 글자로 짝지음 (PC판 _align_numbers, _renumber)
+        check("携带者每次造成伤害时，额外造成2次相当于自身攻击力30%的法术伤害", "값으로 짝짓기") { _, ko -> "30%에 해당" in ko && "2회" in ko }
+        check("携带者每次造成伤害时，额外造成1次相当于自身攻击力2", "줄 끝에서 잘린 '2'는 값으로 쓰지 않음") { _, ko ->
+            "1회" in ko && "2회" !in ko && "공격력의 2" !in ko
+        }
+        check("首次受到伤害后获得隐匿，持续1", "잘린 '持续1'을 '1초'로 단정하지 않음") { _, ko -> "1초" !in ko }
+        check("<战斗中>每次开启技能时使已激活的【迅捷】【灵巧】层数+（每回合至多叠加4层）", "4는 최대 중첩 자리") { _, ko -> "최대 4" in ko && "+4" !in ko }
+        check("2026/11/07 03:59剩余10天", "붙은 날짜·시각을 한 숫자로 보지 않음") { _, ko -> "2026/11/07 03:59" in ko && "10일" in ko }
+        check("【沙洲梦魔】被动效果：获得3名【萨尔贡】干员后使当前调查看度中心升级消耗资金-3（当前进度0/3），调度中心每个等级至多生效1次",
+            "'{@tag}' 자리에 숫자를 넣지 않음") { _, ko -> "-30" !in ko && "-3" in ko && "최대 1회" in ko }
+        // 꼬리 줄 판정: 비슷하기만 한 다른 문장의 꼬리로 보지 않음
+        val full = "【阿戈尔】盟约每叠加10层，使自身及周围四格的干员攻击力+1%，持续30秒"
+        if (m.isTailOf("格的干员攻击速度+1，持续30秒", full)) fails += "isTailOf: 攻击速度 줄은 攻击力 문장의 꼬리가 아님"
+        if (!m.isTailOf("格的干员攻击力+1%，持续30秒", full)) fails += "isTailOf: 같은 문장의 꼬리"
+        if (!m.isTailOf("格的千员攻击力+1%，持续30秒", full)) fails += "isTailOf: 한 글자 OCR 오타 꼬리 (千/干)"
+        // 숫자 자리 짝짓기에 쓰는 difflib 이식 (Python difflib.SequenceMatcher(None, a, b, autojunk=False)와 같은 결과)
+        val blocks = Text.matchingBlocks("abxcd\u0000ef", "abcd\u0000xef")
+        if (blocks != listOf(Triple(0, 0, 2), Triple(3, 2, 3), Triple(6, 6, 2))) fails += "matchingBlocks: $blocks"
+        assertTrue("PC판 검사와 다름:\n" + fails.joinToString("\n"), fails.isEmpty())
     }
 }

@@ -34,6 +34,23 @@ interface Dict {
     fun skelPrefixAmbiguous(prefix: String): Boolean
     /** prefix로 시작하는 문장이 둘 이상인가. */
     fun prefixAmbiguous(prefix: String): Boolean
+    /**
+     * head로 시작하는 키들 중 사전 순 앞 limit개 (PC판 _bucket과 같은 창), 그중 길이가 minLen 이상인 것만. 번역은 읽지 않는다
+     * (비슷한 앞부분 찾기는 후보가 수천 개라 키만 보고 점수를 매긴 뒤 고른 것만 번역을 읽음).
+     */
+    fun prefixKeys(head: String, minLen: Int, limit: Int = 3000): List<String>
+    /** prefixKeys의 숫자 틀 판. */
+    fun skelPrefixKeys(head: String, minLen: Int, limit: Int = 3000): List<String>
+    /** 숫자 틀 키 전부 (사전 순). 비슷한 숫자 틀은 길이가 비슷한 틀을 모두 본다 (PC판 skel_by_len). 기기에서는 한 번만 읽어 둔다. */
+    fun skelKeys(): List<String>
+    /** 여러 줄 항목의 줄별 숫자 틀 (PC판 skel_line): (원문 줄, 번역 줄). 표가 없는 옛 사전이면 null. */
+    fun skelLine(key: String): Pair<String, String>?
+    /** head로 시작하는 줄별 숫자 틀들 (키, 원문, 번역). 표가 없는 옛 사전이면 빈 목록. */
+    fun skelLineBucket(head: String, limit: Int = 3000): List<Triple<String, String, String>>
+    /** 한 글자 오독 교정(PC판 _title)에 쓰는 고유명사인가. titles 표가 없는 옛 사전이면 참 (예전처럼 사전 문장 모두를 후보로). */
+    fun isTitle(key: String): Boolean
+    /** q가 그대로 들어 있는 사전 문장들 (키, 번역), 사전 순 앞 limit개. 표 전체를 훑으므로 드물게만 쓴다. */
+    fun containing(q: String, limit: Int = 50): List<Pair<String, String>>
 }
 
 /**
@@ -202,13 +219,13 @@ class DictStore private constructor(private var conn: SQLiteDatabase, private va
     /** head로 시작하고 길이가 [minLen, maxLen]인 키들 (비슷한 문장 후보). */
     override fun bucket(head: String, minLen: Int, maxLen: Int, limit: Int): List<Pair<String, String>> =
         db.rawQuery(
-            "SELECT key, ko FROM entries WHERE key>=? AND key<? AND length(key) BETWEEN $minLen AND $maxLen LIMIT $limit",
+            "SELECT key, ko FROM entries WHERE key>=? AND key<? AND length(key) BETWEEN $minLen AND $maxLen ORDER BY key LIMIT $limit",
             arrayOf(head, upper(head)),
         ).use { c -> buildList { while (c.moveToNext()) add(c.getString(0) to c.getString(1)) } }
 
     override fun skelBucket(head: String, minLen: Int, maxLen: Int, limit: Int): List<Triple<String, String, String>> =
         db.rawQuery(
-            "SELECT key, zh, ko FROM skel WHERE key>=? AND key<? AND length(key) BETWEEN $minLen AND $maxLen LIMIT $limit",
+            "SELECT key, zh, ko FROM skel WHERE key>=? AND key<? AND length(key) BETWEEN $minLen AND $maxLen ORDER BY key LIMIT $limit",
             arrayOf(head, upper(head)),
         ).use { c -> buildList { while (c.moveToNext()) add(Triple(c.getString(0), c.getString(1), c.getString(2))) } }
 
@@ -236,6 +253,71 @@ class DictStore private constructor(private var conn: SQLiteDatabase, private va
     override fun prefixAmbiguous(prefix: String): Boolean =
         db.rawQuery("SELECT count(*) FROM (SELECT 1 FROM entries WHERE key>=? AND key<? LIMIT 2)", arrayOf(prefix, upper(prefix))).use {
             it.moveToFirst() && it.getInt(0) >= 2
+        }
+
+    private fun keys(sql: String, vararg args: String): List<String> =
+        db.rawQuery(sql, arrayOf(*args)).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
+
+    override fun prefixKeys(head: String, minLen: Int, limit: Int): List<String> = keys(
+        "SELECT key FROM (SELECT key FROM entries WHERE key>=? AND key<? ORDER BY key LIMIT $limit) WHERE length(key) >= $minLen",
+        head, upper(head),
+    )
+
+    override fun skelPrefixKeys(head: String, minLen: Int, limit: Int): List<String> = keys(
+        "SELECT key FROM (SELECT key FROM skel WHERE key>=? AND key<? ORDER BY key LIMIT $limit) WHERE length(key) >= $minLen",
+        head, upper(head),
+    )
+
+    // 숫자 틀 키 전부 (2만여 개): 사전을 바꿔 끼우면 다시 읽는다
+    private var skelKeysGen = -1
+    private var skelKeysCache: List<String> = emptyList()
+
+    @Synchronized
+    override fun skelKeys(): List<String> {
+        val d = db
+        if (skelKeysGen != gen) {
+            skelKeysCache = d.rawQuery("SELECT key FROM skel ORDER BY key", null).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
+            skelKeysGen = gen
+        }
+        return skelKeysCache
+    }
+
+    // 사전에 있는 표 (새 판에서 생긴 표가 옛 사전에는 없음)
+    private var tablesGen = -1
+    private var tables: Set<String> = emptySet()
+
+    @Synchronized
+    private fun has(table: String): Boolean {
+        val d = db
+        if (tablesGen != gen) {
+            tables = d.rawQuery("SELECT name FROM sqlite_master WHERE type='table'", null).use { c -> buildSet { while (c.moveToNext()) add(c.getString(0)) } }
+            tablesGen = gen
+        }
+        return table in tables
+    }
+
+    override fun skelLine(key: String): Pair<String, String>? {
+        if (!has("skel_line")) return null
+        return db.rawQuery("SELECT zh, ko FROM skel_line WHERE key=?", arrayOf(key)).use {
+            if (it.moveToFirst()) it.getString(0) to it.getString(1) else null
+        }
+    }
+
+    override fun skelLineBucket(head: String, limit: Int): List<Triple<String, String, String>> {
+        if (!has("skel_line")) return emptyList()
+        return db.rawQuery(
+            "SELECT key, zh, ko FROM skel_line WHERE key>=? AND key<? ORDER BY key LIMIT $limit", arrayOf(head, upper(head)),
+        ).use { c -> buildList { while (c.moveToNext()) add(Triple(c.getString(0), c.getString(1), c.getString(2))) } }
+    }
+
+    override fun isTitle(key: String): Boolean {
+        if (!has("titles")) return true
+        return db.rawQuery("SELECT 1 FROM titles WHERE key=?", arrayOf(key)).use { it.moveToFirst() }
+    }
+
+    override fun containing(q: String, limit: Int): List<Pair<String, String>> =
+        db.rawQuery("SELECT key, ko FROM entries WHERE instr(key, ?) > 0 LIMIT $limit", arrayOf(q)).use { c ->
+            buildList { while (c.moveToNext()) add(c.getString(0) to c.getString(1)) }
         }
 
     fun close() = conn.close()

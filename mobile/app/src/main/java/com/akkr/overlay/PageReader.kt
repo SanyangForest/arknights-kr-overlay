@@ -11,7 +11,6 @@ import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import kotlin.math.max
-import kotlin.math.min
 
 /** 화면 한 장을 읽어(ML Kit) 줄을 합치고 사전에서 찾아 번역 상자 목록을 만든다. */
 class PageReader(private val matcher: Matcher, private val recruit: Recruit? = null) {
@@ -158,7 +157,7 @@ class PageReader(private val matcher: Matcher, private val recruit: Recruit? = n
             if (line.elements.isEmpty() && covered.none { RectF.intersects(it, lb) }) out += OcrLine(line.text, lb)
             flush()
         }
-        return joinRow(out)
+        return joinRow(out, matcher)
     }
 
     /**
@@ -189,35 +188,6 @@ class PageReader(private val matcher: Matcher, private val recruit: Recruit? = n
                 if (start < 0) listOf(t to b) else listOf(piece(start, start + n), piece(start + n, start + t.length))
             }
         }
-    }
-
-    /**
-     * ML Kit이 한 줄을 둘로 나눠 읽은 것(스토리 내레이션 등)을 다시 잇는다:
-     * 높이가 비슷하고 세로로 대부분 겹치며, 앞 조각 끝과 뒤 조각 시작이 거의 붙어 있으면 한 줄.
-     */
-    private fun joinRow(lines: List<OcrLine>): List<OcrLine> {
-        val rest = lines.sortedBy { it.box.left }.toMutableList()
-        val out = mutableListOf<OcrLine>()
-        while (rest.isNotEmpty()) {
-            var cur = rest.removeAt(0)
-            while (true) {
-                val h = cur.box.height()
-                // 큰 숫자 줄과 한자 줄은 잇지 않는다 (홈의 이성 '496'과 단말기 로고 '终')
-                val number = cur.text.length >= 2 && cur.text.all { it.isDigit() }
-                val i = rest.indexOfFirst { b ->
-                    if (number && Text.hasHan(b.text)) return@indexOfFirst false
-                    val bh = b.box.height()
-                    val overlap = min(cur.box.bottom, b.box.bottom) - max(cur.box.top, b.box.top)
-                    max(h, bh) <= min(h, bh) * 1.4f && overlap >= min(h, bh) * 0.6f &&
-                        b.box.left >= cur.box.right - min(h, bh) * 0.3f && b.box.left - cur.box.right <= min(h, bh) * 0.8f
-                }
-                if (i < 0) break
-                val b = rest.removeAt(i)
-                cur = OcrLine(cur.text + b.text, RectF(cur.box).apply { union(b.box) })
-            }
-            out += cur
-        }
-        return out
     }
 
     fun close() {

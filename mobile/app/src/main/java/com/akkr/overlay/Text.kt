@@ -19,7 +19,8 @@ object Text {
         '“' to '"', '”' to '"', '‘' to '\'', '’' to '\'', '（' to '(', '）' to ')', '—' to '-', '–' to '-',
         '【' to '[', '】' to ']', '《' to '<', '》' to '>', '〈' to '<', '〉' to '>', '×' to 'x',
     )
-    private val SPACE_DOTS = Regex("[\\s.]+")
+    // 파이썬 \s처럼 유니코드 공백까지 (전각 공백 '　'을 PC판은 지우는데 폰은 남겨 '欢迎回来　切换账号'이 사전 키와 달랐음)
+    private val SPACE_DOTS = Regex("[\\s\\x1c-\\x1f\\u0085\\p{Z}.]+")
     // 글머리표·아이콘이 글자로 잘못 읽힌 것 (◆, √, →, 돋보기 아이콘의 Q, 동그라미 숫자 등)
     val LEADING_JUNK = Regex("^(?:[^\\w一-鿿\\[(<]|[A-Za-z](?=[一-鿿])|[①-⑳])+")
     // OCR이 서로 헷갈리는 한자 (PC판 CONFUSABLE과 같게)
@@ -60,6 +61,17 @@ object Text {
         return SPACE_DOTS.replace(sb) { if ('.' in it.value) "." else "" }
     }
 
+    /** 서식 태그만 지운다 (PC판 TAG.sub). */
+    fun stripTags(s: String): String = TAG.replace(s, "")
+
+    /** 헷갈리기 쉬운 문장부호만 통일 (PC판 str.translate(PUNCT)). */
+    fun punct(s: String): String {
+        if (s.none { it in PUNCT }) return s
+        val sb = StringBuilder(s.length)
+        for (c in s) sb.append(PUNCT[c] ?: c)
+        return sb.toString()
+    }
+
     /** 숫자와 변수를 #로 바꾼 틀. 사전 원문은 {변수}, 화면은 실제 숫자이므로 둘 다 #가 된다. */
     fun skeleton(s: String): String = NUMBER.replace(PLACEHOLDER.replace(normalize(s), "#"), "#")
 
@@ -68,9 +80,16 @@ object Text {
     fun digits(s: String) = DIGITS.findAll(s).map { it.value }.toList()
     fun cnNums(s: String) = CN_NUM.findAll(s).map { it.value }.toList()
 
-    /** rapidfuzz의 fuzz.ratio와 같은 값: 2 × 최장 공통 부분열 / 두 길이의 합 × 100 */
-    fun ratio(a: String, b: String): Int {
-        if (a.isEmpty() && b.isEmpty()) return 100
+    /** rapidfuzz의 fuzz.ratio와 같은 값 (소수점 아래는 버림): 2 × 최장 공통 부분열 / 두 길이의 합 × 100 */
+    fun ratio(a: String, b: String): Int = ratioF(a, b).toInt()
+
+    /**
+     * fuzz.ratio 그대로의 실수 점수. 같은 점수(동점)를 PC판과 똑같이 가르려면 버림하지 않은 값이 필요하다
+     * (87.5점과 87.2점을 둘 다 87로 보면 PC판에 없는 동점이 생김). 계산도 rapidfuzz처럼 1 - 거리/길이합으로.
+     */
+    fun ratioF(a: String, b: String): Double {
+        val sum = a.length + b.length
+        if (sum == 0) return 100.0
         val prev = IntArray(b.length + 1)
         val cur = IntArray(b.length + 1)
         for (i in 1..a.length) {
@@ -79,6 +98,174 @@ object Text {
             }
             cur.copyInto(prev)
         }
-        return (200.0 * prev[b.length] / (a.length + b.length)).toInt()
+        val dist = sum - 2 * prev[b.length]
+        return 100.0 * (1.0 - dist.toDouble() / sum)
+    }
+
+    /** 파이썬 re.sub(r"[\W_#]+", "", s): 글자·숫자만 남긴다 (번역끼리 '앞부분이 같은가'를 볼 때). */
+    fun loose(s: String): String = s.filter { c ->
+        c != '_' && c != '#' && (c.isLetterOrDigit() || Character.getType(c).let { it == Character.LETTER_NUMBER.toInt() || it == Character.OTHER_NUMBER.toInt() })
+    }
+
+    // 스킨 브랜드 번호 같은 로마 숫자 (时代/XVII). 다르면 다른 항목 (PC판 ROMAN)
+    private val ROMAN = Regex("(?<![A-Za-z])[IVXL]+(?![A-Za-z])")
+    fun romans(s: String) = ROMAN.findAll(s).map { it.value }.toList()
+
+    private val BRACKETED = Regex("<([^<>]*)>|\\[([^\\[\\]]*)\\]")
+
+    /** 괄호 안 고유명사가 다르면 다른 문장 (<视相博物馆:演化>活动已开放 ≠ <살카즈…>活动已开放). PC판 brackets_agree. */
+    fun bracketsAgree(a: String, b: String): Boolean {
+        val xa = BRACKETED.findAll(a).map { it.groupValues[1] + it.groupValues[2] }.toList()
+        val xb = BRACKETED.findAll(b).map { it.groupValues[1] + it.groupValues[2] }.toList()
+        if (xa.size != xb.size) return xa.isEmpty() && xb.isEmpty()
+        return xa.zip(xb).all { (p, q) -> ratioF(p, q) >= 90 }
+    }
+
+    /** want의 숫자가 got에 모두 있는가 (앞자리 0은 무시: 화면 '022秒' ↔ 번역 '22초'). PC판 same_numbers. */
+    fun sameNumbers(want: String, got: String): Boolean {
+        val have = HashMap<String, Int>()
+        for (d in digits(got)) have.merge(d.trimStart('0').ifEmpty { "0" }, 1, Int::plus)
+        for (d in digits(want)) {
+            val k = d.trimStart('0').ifEmpty { "0" }
+            val n = have[k] ?: 0
+            if (n == 0) return false
+            have[k] = n - 1
+        }
+        return true
+    }
+
+    // 이 글자가 빠지거나 더해지면 뜻이 뒤집힘 ('是那样的' ≠ '不是那样的'): 비슷한 문장 매칭에서 아주 비슷할 때만 인정
+    private val NEGATION = "不没未无别".toSet()
+
+    /**
+     * 한쪽에만 있는 부정 글자(不·没·未·无·别)가 있는가 (PC판 negation_differs).
+     * 홀로 끼어들거나 빠진 한 글자만 본다. 다른 글자 자리에 바뀌어 들어간 것은 OCR 오독으로 보고('法术伤害' → '法不伤害'),
+     * 여러 글자가 한꺼번에 빠진 것은 OCR이 덩어리를 놓친 것으로 본다.
+     */
+    fun negationDiffers(a: String, b: String): Boolean {
+        val ops = editops(a, b).filter { it.tag != EditOp.REPLACE }
+        for ((i, op) in ops.withIndex()) {
+            val pos = if (op.tag == EditOp.DELETE) op.src else op.dest
+            val ch = if (op.tag == EditOp.DELETE) a[pos] else b[pos]
+            if (ch !in NEGATION) continue
+            val near = ops.subList(maxOf(0, i - 1), minOf(ops.size, i + 2)).filter { o ->
+                o !== op && o.tag == op.tag && kotlin.math.abs((if (o.tag == EditOp.DELETE) o.src else o.dest) - pos) == 1
+            }
+            if (near.isEmpty()) return true
+        }
+        return false
+    }
+
+    class EditOp(val tag: Int, val src: Int, val dest: Int) {
+        companion object { const val DELETE = 0; const val INSERT = 1; const val REPLACE = 2 }
+    }
+
+    /**
+     * a를 b로 바꾸는 편집 (rapidfuzz Levenshtein.editops와 같은 정렬). 같은 거리의 정렬이 여럿이면 어느 것을 고르는지가
+     * 부정 글자 판단을 바꾸므로, rapidfuzz의 파이썬 구현(Hyyrö 비트 병렬 + 되짚기)을 그대로 옮겼다. 비트열은 BigInteger.
+     */
+    fun editops(s1: String, s2: String): List<EditOp> {
+        var pre = 0
+        while (pre < s1.length && pre < s2.length && s1[pre] == s2[pre]) pre++
+        var suf = 0
+        while (suf < s1.length - pre && suf < s2.length - pre && s1[s1.length - 1 - suf] == s2[s2.length - 1 - suf]) suf++
+        val a = s1.substring(pre, s1.length - suf)
+        val b = s2.substring(pre, s2.length - suf)
+        val vps = ArrayList<java.math.BigInteger>(b.length)
+        val vns = ArrayList<java.math.BigInteger>(b.length)
+        var dist: Int
+        if (a.isEmpty()) {
+            dist = b.length
+        } else {
+            val one = java.math.BigInteger.ONE
+            var vp = one.shiftLeft(a.length).subtract(one)
+            var vn = java.math.BigInteger.ZERO
+            dist = a.length
+            val block = HashMap<Char, java.math.BigInteger>()
+            for ((i, c) in a.withIndex()) block[c] = (block[c] ?: java.math.BigInteger.ZERO).or(one.shiftLeft(i))
+            for (c in b) {
+                val x = block[c] ?: java.math.BigInteger.ZERO
+                val d0 = x.and(vp).add(vp).xor(vp).or(x).or(vn)
+                var hp = vn.or(d0.or(vp).not())
+                var hn = d0.and(vp)
+                if (hp.testBit(a.length - 1)) dist++
+                if (hn.testBit(a.length - 1)) dist--
+                hp = hp.shiftLeft(1).or(one)
+                hn = hn.shiftLeft(1)
+                vp = hn.or(d0.or(hp).not())
+                vn = hp.and(d0)
+                vps += vp
+                vns += vn
+            }
+        }
+        if (dist == 0) return emptyList()
+        val out = arrayOfNulls<EditOp>(dist)
+        var col = a.length
+        var row = b.length
+        while (row != 0 && col != 0) {
+            if (vps[row - 1].testBit(col - 1)) {
+                dist--; col--
+                out[dist] = EditOp(EditOp.DELETE, col + pre, row + pre)
+            } else {
+                row--
+                if (row != 0 && vns[row - 1].testBit(col - 1)) {
+                    dist--
+                    out[dist] = EditOp(EditOp.INSERT, col + pre, row + pre)
+                } else {
+                    col--
+                    if (a[col] != b[row]) {
+                        dist--
+                        out[dist] = EditOp(EditOp.REPLACE, col + pre, row + pre)
+                    }
+                }
+            }
+        }
+        while (col != 0) { dist--; col--; out[dist] = EditOp(EditOp.DELETE, col + pre, row + pre) }
+        while (row != 0) { dist--; row--; out[dist] = EditOp(EditOp.INSERT, col + pre, row + pre) }
+        return out.map { it!! }
+    }
+
+    /**
+     * Python difflib.SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks()와 같은 결과 (마지막 빈 블록 제외).
+     * (a 위치, b 위치, 길이) 목록. PC판 _align_numbers가 숫자 자리를 짝지을 때 쓰는 것과 같아야 한다.
+     */
+    fun matchingBlocks(a: String, b: String): List<Triple<Int, Int, Int>> {
+        val b2j = HashMap<Char, MutableList<Int>>()
+        b.forEachIndexed { j, c -> b2j.getOrPut(c) { mutableListOf() } += j }
+        fun longest(alo: Int, ahi: Int, blo: Int, bhi: Int): Triple<Int, Int, Int> {
+            var besti = alo
+            var bestj = blo
+            var bestsize = 0
+            var j2len = HashMap<Int, Int>()
+            for (i in alo until ahi) {
+                val newj2len = HashMap<Int, Int>()
+                for (j in b2j[a[i]].orEmpty()) {
+                    if (j < blo) continue
+                    if (j >= bhi) break
+                    val k = (j2len[j - 1] ?: 0) + 1
+                    newj2len[j] = k
+                    if (k > bestsize) { besti = i - k + 1; bestj = j - k + 1; bestsize = k }
+                }
+                j2len = newj2len
+            }
+            while (besti > alo && bestj > blo && a[besti - 1] == b[bestj - 1]) { besti--; bestj--; bestsize++ }
+            while (besti + bestsize < ahi && bestj + bestsize < bhi && a[besti + bestsize] == b[bestj + bestsize]) bestsize++
+            return Triple(besti, bestj, bestsize)
+        }
+        val queue = ArrayList<IntArray>()
+        queue += intArrayOf(0, a.length, 0, b.length)
+        val blocks = ArrayList<Triple<Int, Int, Int>>()
+        while (queue.isNotEmpty()) {
+            val (alo, ahi, blo, bhi) = queue.removeAt(queue.size - 1)
+            val x = longest(alo, ahi, blo, bhi)
+            val (i, j, k) = x
+            if (k > 0) {
+                blocks += x
+                if (alo < i && blo < j) queue += intArrayOf(alo, i, blo, j)
+                if (i + k < ahi && j + k < bhi) queue += intArrayOf(i + k, ahi, j + k, bhi)
+            }
+        }
+        blocks.sortWith(compareBy({ it.first }, { it.second }))
+        return blocks
     }
 }
