@@ -332,13 +332,16 @@ def load_glossary(glossary_path, text=None):
     return names, titles, ops
 
 
-def load_aliases(path=ALIASES):
-    """화면별 OCR 오독 → 원래 문구. {(화면, 오독): 원문}. 화면 '*'는 모든 화면."""
+def load_aliases(path=None):
+    """화면별 OCR 오독 → 원래 문구. {(화면, 오독): 원문}. 화면 '*'는 모든 화면.
+    path가 없으면 datastore.app_text (배포판은 사전 패치로 고친 pc.db 판이 먼저)."""
+    import datastore
+    text = Path(path).read_text(encoding="utf-8") if path else datastore.app_text("ocr_aliases.tsv")
     aliases = {}
-    if path.exists():
-        with open(path, encoding="utf-8", newline="") as f:
-            for row in csv.DictReader((l for l in f if not l.startswith("#")), delimiter="\t", quoting=csv.QUOTE_NONE):
-                aliases[(row["screen"], normalize(row["ocr"]))] = row["zh"]
+    if text:
+        lines = (l for l in io.StringIO(text, newline="") if not l.startswith("#"))
+        for row in csv.DictReader(lines, delimiter="\t", quoting=csv.QUOTE_NONE):
+            aliases[(row["screen"], normalize(row["ocr"]))] = row["zh"]
     return aliases
 
 
@@ -362,9 +365,11 @@ class Matcher:
         settings = paths.SETTINGS
         self.nickname = json.loads(settings.read_text(encoding="utf-8-sig")).get("nickname") if settings.exists() else None
         self.marquee = []
-        if MARQUEE.exists():
-            with open(MARQUEE, encoding="utf-8", newline="") as f:
-                self.marquee = [normalize(r["zh"]) for r in csv.DictReader(f, delimiter="\t", quoting=csv.QUOTE_NONE)]
+        import datastore
+        marquee = datastore.app_text("marquee.tsv")
+        if marquee:
+            self.marquee = [normalize(r["zh"]) for r in csv.DictReader(io.StringIO(marquee, newline=""), delimiter="\t",
+                                                                       quoting=csv.QUOTE_NONE)]
         self.table = {}
         self.skel = {}
         self.skel_multi = set()

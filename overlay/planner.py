@@ -77,7 +77,7 @@ def build():
         best = stages.get(iid)
         items[iid] = {"ko": name, "rarity": rarity, "have": int(inv.get(iid, 0)),
                       "best": [best[0], round(best[1], 1)] if best else None}
-    data = {"ops": ops, "items": items, "inventoryDate": _date(depot.INVENTORY), "ownedDate": _date(owned.OWNED)}
+    data = {"ops": ops, "items": items, "inventoryDate": _date(depot.INVENTORY) if depot.TEMPLATES.exists() else "이 판에서는 창고 인식이 꺼져 있음 (보유 재료 0으로 계산)", "ownedDate": _date(owned.OWNED)}
     html = (paths.CODE / "planner_template.html").read_text(encoding="utf-8").replace(
         "/*DATA*/null", json.dumps(data, ensure_ascii=False))
     OUT.parent.mkdir(parents=True, exist_ok=True)

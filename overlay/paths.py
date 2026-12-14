@@ -1,7 +1,7 @@
 """파일 위치를 한곳에서 정한다. 개발(저장소 그대로 실행)과 배포판(PyInstaller로 묶은 폴더, build_pc.py)이 다르다.
 
-배포판 폴더:
-  명방한글오버레이.exe
+배포판 폴더 (ak-kr-overlay/, 0.2까지는 명방한글오버레이/):
+  ak-kr-overlay.exe
   _internal/app/  코드와 함께 쓰는 읽기 전용 파일 (screens.json, ocr_aliases.tsv, marquee.tsv, templates/, fonts/ …)
   data/           사전·스토리 대본·게임 표 (dict_zh_ko.json, story.db, recruit.json, gamedata/cn|kr/gamedata/excel/*.json …)
   models/         OCR 모델 (current.json, akkr-*/)

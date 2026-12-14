@@ -37,8 +37,9 @@ def save(changes):
     paths.SETTINGS.write_text(json.dumps(s, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
-def open_window(title, on_close=None):
-    """설정 창을 띄우고 닫힐 때까지 돈다 (부르는 스레드에서 Tk를 따로 씀)."""
+def open_window(title, on_close=None, info=None, on_save=None):
+    """설정 창을 띄우고 닫힐 때까지 돈다 (부르는 스레드에서 Tk를 따로 씀).
+    info: 맨 위에 보일 한 줄 (앱·사전 판, OCR 장치). on_save(바꾼 값): 저장한 뒤 (방송 보이기를 켜면 관리자 권한으로 다시 켬)."""
     s = load()
     root = tk.Tk()
     root.title(f"{title} 설정")
@@ -62,6 +63,10 @@ def open_window(title, on_close=None):
     status = tk.StringVar(value="")
 
     row = 0
+    if info:
+        tk.Label(root, text=info, fg=DIM, anchor="w", font=(FONT[0], 9)).grid(row=row, column=0, columnspan=2, sticky="w",
+                                                                             padx=12, pady=(10, 0))
+        row += 1
 
     def label(text, note=None):
         nonlocal row
@@ -108,7 +113,7 @@ def open_window(title, on_close=None):
         row += 2
 
     check("화면 기억", v_memory, "한 번 번역한 화면은 다시 볼 때 OCR을 기다리지 않고 먼저 띄웁니다")
-    check("방송·화면 공유(OBS·디스코드)에 보이기", v_capture, "게임이 관리자 권한이면 오버레이도 관리자 권한이어야 합니다")
+    check("방송·화면 공유(OBS·디스코드)에 보이기", v_capture, "켜고 저장하면 관리자 권한으로 다시 켜집니다 (확인 창 한 번)")
     check("한국어판처럼 그리기", v_natural, "원문 글자를 지우고 그 자리에 씁니다 (끄면 배경색 상자로 덮음)")
 
     label("박사 이름", "게임 속 이름 (Dr. 뒤). 대사에 이름이 든 문장을 찾을 때 씁니다. 앱을 다시 켜면 반영")
@@ -117,10 +122,13 @@ def open_window(title, on_close=None):
     row += 1
 
     def do_save():
-        save({"text_scale": round(v_scale.get() / 100, 2), "capture_interval": float(v_interval.get()),
-              "screen_memory": bool(v_memory.get()), "show_in_capture": bool(v_capture.get()),
-              "render_style": "natural" if v_natural.get() else "box", "nickname": v_nick.get().strip()})
+        changes = {"text_scale": round(v_scale.get() / 100, 2), "capture_interval": float(v_interval.get()),
+                   "screen_memory": bool(v_memory.get()), "show_in_capture": bool(v_capture.get()),
+                   "render_style": "natural" if v_natural.get() else "box", "nickname": v_nick.get().strip()}
+        save(changes)
         status.set("저장했어요. 1초 안에 반영돼요.")
+        if on_save:
+            on_save(changes)
 
     def close():
         root.destroy()

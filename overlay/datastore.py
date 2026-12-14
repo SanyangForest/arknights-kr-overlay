@@ -50,6 +50,17 @@ def text(name):
     return p.read_text(encoding="utf-8") if p.exists() else None
 
 
+def app_text(name):
+    """코드와 함께 묶은 고칠 일이 잦은 파일(ocr_aliases.tsv, screens.json, marquee.tsv) 내용. 배포판은 pc.db의
+    'app/이름'이 있으면 그것(사전 패치로 고친 판), 없으면(그 전 pc.db) exe 옆 _internal/app의 것. 둘 다 없으면 None."""
+    if USE_PCDB and PCDB.exists():
+        b = blob(f"app/{name}")
+        if b is not None:
+            return b
+    p = paths.CODE / name
+    return p.read_text(encoding="utf-8") if p.exists() else None
+
+
 def json_file(name):
     t = text(name)
     return json.loads(t) if t is not None else None

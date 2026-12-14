@@ -4,14 +4,17 @@ import json
 from pathlib import Path
 
 import cv2
+import numpy as np
 
+import datastore
 import paths
 
 SCREENS = paths.CODE / "screens.json"
 
 
 def load_screens():
-    return json.loads(SCREENS.read_text(encoding="utf-8"))["screens"]
+    """screens.json의 화면 목록 (배포판은 사전 패치로 고친 pc.db 판이 먼저, datastore.app_text)."""
+    return json.loads(datastore.app_text("screens.json"))["screens"]
 
 
 REF_W, REF_H = 1600, 900  # labels의 box 기준 크기
@@ -34,10 +37,19 @@ SEARCH = 90          # 예상 위치 주변 이 픽셀 안에서 원문 글자 �
 MATCH_MIN = 0.55     # 이보다 덜 닮았으면 글자가 안 보이는 것 (UI 숨김 등): 그리지 않음
 
 
+def imread(path, flags=cv2.IMREAD_COLOR):
+    """그림 파일 읽기 (없거나 못 읽으면 None). cv2.imread는 경로에 한글이 있으면 None을 돌려줘 (0.2 배포판 폴더 이름이
+    '명방한글오버레이'라 홈 화면 글자 그림 6개를 모두 못 읽었음) 바이트로 읽어 푼다."""
+    try:
+        return cv2.imdecode(np.fromfile(str(path), np.uint8), flags)
+    except (OSError, ValueError, cv2.error):  # 없는 파일, 빈 파일
+        return None
+
+
 def _template(path, scale=1.0):
     key = (path, round(scale, 3))
     if key not in _templates:
-        tpl = cv2.imread(str(paths.CODE / path), cv2.IMREAD_GRAYSCALE)
+        tpl = imread(paths.CODE / path, cv2.IMREAD_GRAYSCALE)
         if tpl is not None and key[1] != 1.0:
             tpl = cv2.resize(tpl, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_LINEAR)
         _templates[key] = tpl

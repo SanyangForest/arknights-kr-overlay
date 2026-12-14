@@ -21,6 +21,8 @@ mobile/app/src/main/assets/dict.db
 # 기록·캡처
 *.log
 *_log.txt
+overlay/overlay_app_log.*.txt
+overlay/overlay_log.txt.old
 overlay/overlay_trace.txt
 overlay/overlay_missing.tsv
 overlay/data/

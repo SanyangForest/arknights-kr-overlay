@@ -130,11 +130,13 @@ def dirty_sources() -> list[str] | None:
 
 
 def run_tests() -> None:
-    """새 사전으로 시험: 폰 JVM 시험(assets/dict.db를 읽어 PC판과 같은 답인지 등), PC 공개모집·매처 시험.
+    """새 사전으로 시험: 폰 JVM 시험(assets/dict.db를 읽어 PC판과 같은 답인지 등), PC 시험 전부
+    (공개모집·매처·화면 처리·글자 크기·업데이트·개인정보 검사; 12-13까지는 공개모집·매처만 돌았음).
     gradle은 --offline: 올리는 중에 의존성을 새로 받지 않는다 (받아야 하면 시험이 실패해 알려 줌)."""
     run([MOBILE / "gradlew.bat", "--offline", "testDebugUnitTest"], cwd=MOBILE, env={**os.environ, **GRADLE_ENV})
-    for name in ("test_recruit.py", "test_matcher.py"):
-        t = ROOT / "overlay" / name
+    for t in [ROOT / "overlay" / n for n in ("test_recruit.py", "test_matcher.py", "test_screen_flow.py", "test_fit.py",
+                                             "test_updater.py")] + [ROOT / n for n in ("test_privacy_check.py",
+                                                                                     "test_check_update.py")]:
         if t.exists():
             run([VENV_PY, t], cwd=t.parent)
 
@@ -413,6 +415,10 @@ def main():
     import privacy_check
     if privacy_check.check(files) != 0:
         sys.exit("개인정보 검사에 걸려(또는 못 읽어) 올리지 않습니다. 위 파일에서 박사 이름을 뺀 뒤 다시 하세요.")
+    # 함께 올라갈 커밋(아직 안 올린 것)도 릴리스를 만들기 전에 본다. push 때 pre-push 훅도 보지만, 그때 걸리면
+    # 릴리스만 올라가고 update.json은 못 올린 채 남는다
+    if privacy_check.check_commits([["@{u}..HEAD"]]) != 0:
+        sys.exit("아직 안 올린 커밋에 박사 이름이 있어(또는 검사를 못 해) 올리지 않습니다.")
 
     if a.dry_run:
         out = PUB / "update.dry-run.json"

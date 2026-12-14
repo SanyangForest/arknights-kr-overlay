@@ -387,6 +387,67 @@ def test_learn_and_save_cost(report=None):
             M.FOLDER = folder
 
 
+def test_hotkeys_only_when_game_in_front():
+    """F9·F10은 게임이 맨 앞일 때 누른 순간만 (0.2: 다른 프로그램에서 F10을 눌러도 앱이 꺼졌음)."""
+    seq = []  # 매 poll에서 F10 키 상태 (0x8000 = 눌려 있음, 1 = 앞서 본 뒤 눌렸음)
+    hk = ov.HotKeys((ov.VK_F10,), state=lambda vk: seq.pop(0))
+    seq[:] = [0x8001]
+    assert hk.poll(False) == set()           # 브라우저에서 누름: 무시
+    seq[:] = [0x8000]
+    assert hk.poll(True) == set()            # 누른 채로 게임으로 돌아옴: 새로 누른 게 아님
+    seq[:] = [0]
+    assert hk.poll(True) == set()            # 뗌
+    seq[:] = [0x8001]
+    assert hk.poll(True) == {ov.VK_F10}      # 게임에서 누름
+    seq[:] = [0x8000]
+    assert hk.poll(True) == set()            # 누르고 있는 동안 한 번만
+    seq[:] = [0]
+    hk.poll(True)
+    seq[:] = [1]
+    assert hk.poll(True) == {ov.VK_F10}      # 두 번 보는 사이 짧게 눌렀다 뗌
+    seq[:] = [-32767]                        # GetAsyncKeyState는 부호 있는 short (0x8001)
+    hk.down[ov.VK_F10] = False
+    assert hk.poll(True) == {ov.VK_F10}
+
+
+def test_tick_survives_error_then_quits():
+    """화면 반영 중 예외가 나도 tick은 계속 돌아 트레이 종료·F10이 듣는다 (0.2: 예외 하나로 끌 수도 없게 멈춤)."""
+    import win32gui
+    o = make_overlay()
+    after, destroyed, saved = [], [], []
+    o.root = types.SimpleNamespace(after=lambda ms, fn: after.append(ms), destroy=lambda: destroyed.append(1))
+    o.game = win32gui.GetDesktopWindow()  # 있는 창 (게임 종료로 보지 않게)
+    o.stop, o.exit_reason, o.tick_errors = __import__("threading").Event(), None, 0
+    o.always, o.push_broken, o.shown, o.cover = False, False, True, None
+    o.settings_checked = time.time() + 1e9
+    o.events = queue.Queue()
+    o.worker = types.SimpleNamespace(running=True, vocab=types.SimpleNamespace(save=lambda: saved.append("vocab")))
+    o.log, o.trace_log = io.StringIO(), io.StringIO()
+    keys = [0]
+    o.hotkeys = ov.HotKeys((ov.VK_F9, ov.VK_F10), state=lambda vk: keys[0] if vk == ov.VK_F10 else 0)
+
+    def boom(kind, payload):
+        raise RuntimeError("시험용 예외")
+    o.screen_event = boom
+    real = ov.is_game_foreground, ov.game_active
+    ov.is_game_foreground = ov.game_active = lambda *a: True
+    try:
+        o.events.put(("result", None))
+        err = io.StringIO()
+        old, sys.stderr = sys.stderr, err
+        try:
+            o.tick()
+        finally:
+            sys.stderr = old
+        assert o.tick_errors == 1 and after == [30] and not destroyed, (o.tick_errors, after)
+        keys[0] = 0x8001  # 다음 tick에 F10
+        o.tick()
+        assert o.exit_reason == "F10" and destroyed == [1] and after == [30] and saved == ["vocab"]
+        assert o.worker.running is False
+    finally:
+        ov.is_game_foreground, ov.game_active = real
+
+
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
     failed = 0

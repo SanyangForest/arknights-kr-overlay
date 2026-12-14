@@ -6,7 +6,7 @@
   방송·화면 공유에 보이기(show_in_capture)를 켜면 게임 창만 따로 찍고(PrintWindow) 오버레이를 캡처에 보이게 한다.
 - 게임 파일·프로세스에는 접근하지 않고, 게임에 입력을 보내지도 않는다.
 
-단축키: F9 표시 켜기/끄기, F10 종료
+단축키 (게임 창이 맨 앞일 때만): F9 표시 켜기/끄기, F10 종료
 
 사용법: python overlay.py <사전 json>
 """
@@ -447,8 +447,28 @@ def blurred(gray, box, crop, dx=0, dy=0, ratio=0.35):
     return before > 50 and cv2.Laplacian(cur, cv2.CV_32F).var() < before * ratio
 
 
-def key_pressed(vk):
-    return user32.GetAsyncKeyState(vk) & 1
+class HotKeys:
+    """F9·F10 단축키: 게임 창(또는 게임 팝업)이 맨 앞일 때 누른 것만 센다.
+
+    예전에는 GetAsyncKeyState의 '눌렸음' 비트만 봐서 다른 프로그램에서 F10을 눌러도 오버레이 앱이 꺼졌다.
+    키가 올라와 있다가 눌린 순간만 센다. 30ms마다 보는 사이 짧게 눌렀다 뗀 것은 '앞서 본 뒤 눌렸음' 비트로 잡는다.
+    게임이 맨 앞이 아닐 때도 매번 읽어(비트를 비워) 그때 누른 것이 나중에 게임으로 돌아왔을 때 눌린 것으로 잡히지 않게 한다.
+    """
+
+    def __init__(self, keys, state=None):
+        self.state = state or user32.GetAsyncKeyState
+        self.down = {vk: False for vk in keys}
+
+    def poll(self, focused):
+        """이번에 새로 누른 키들 (focused가 아니면 늘 빈 집합)."""
+        pressed = set()
+        for vk, was_down in self.down.items():
+            s = self.state(vk) & 0xFFFF
+            now_down = bool(s & 0x8000)
+            if (now_down and not was_down) or (s & 1 and not now_down and not was_down):
+                pressed.add(vk)
+            self.down[vk] = now_down
+        return pressed if focused else set()
 
 
 def sample_bg(arr, box, pad=1):
@@ -1330,6 +1350,8 @@ class Overlay:
         self.fading = False  # 서서히 나타나는 상자가 있어 곧 다시 그려야 함
         self.log = open_log()
         self.trace_log = open(LOG.with_name("overlay_trace.txt"), "w", encoding="utf-8")
+        self.hotkeys = HotKeys((VK_F9, VK_F10))
+        self.tick_errors = 0
         self.root.after(30, self.tick)
 
     def _make_click_through(self):
@@ -1370,22 +1392,46 @@ class Overlay:
         print("표시 켬" if self.visible else "표시 끔", flush=True)
 
     def tick(self):
-        if key_pressed(VK_F10):
+        """30ms마다 (Tk 스레드): 끝낼지, 단축키, 일꾼이 보낸 결과 반영, 다시 그리기.
+
+        한 번 예외가 나도 다음 tick은 꼭 예약한다. 예전에는 예외 하나로 tick이 멈춰 F10·게임 종료 감지·트레이 종료가
+        모두 듣지 않았다 (창만 남고 끌 수도 없음).
+        """
+        try:
+            if self._tick_once():
+                return
+        except Exception:  # noqa: BLE001
+            self.tick_errors += 1
+            if self.tick_errors <= 5 or self.tick_errors % 100 == 0:
+                print(f"화면 반영 중 오류 ({self.tick_errors}번째, 계속 돎):", flush=True)
+                traceback.print_exc()
+        self.root.after(30, self.tick)
+
+    def _finish(self):
+        """끝내기: 저장할 것을 저장하고 창을 닫는다 (하나가 실패해도 나머지는 함)."""
+        self.worker.running = False
+        for close in ((self.memory.save if self.memory else None), self.worker.vocab.save, self.log.close,
+                      self.trace_log.close):
+            if close:
+                try:
+                    close()
+                except Exception:  # noqa: BLE001
+                    traceback.print_exc()
+        self.root.destroy()
+
+    def _tick_once(self):
+        """tick 한 번. 끝냈으면 True."""
+        keys = self.hotkeys.poll(is_game_foreground(self.game))
+        if VK_F10 in keys:
             self.exit_reason = "F10"
         elif not win32gui.IsWindow(self.game):
             self.exit_reason = "게임 종료"
         elif self.stop.is_set():
             self.exit_reason = "종료 요청"
         if self.exit_reason:
-            self.worker.running = False
-            if self.memory:
-                self.memory.save()
-            self.worker.vocab.save()
-            self.log.close()
-            self.trace_log.close()
-            self.root.destroy()
-            return
-        if key_pressed(VK_F9):
+            self._finish()
+            return True
+        if VK_F9 in keys:
             self.toggle()
 
         # 게임이 맨 앞이 아니면 오버레이를 숨김 (보일 때도 포커스는 뺏지 않음)
@@ -1442,7 +1488,7 @@ class Overlay:
             self.redraw()
             now = time.time()
             self.draw_lat += [now - t for t in caps if t]
-        self.root.after(30, self.tick)
+        return False
 
     def _log_stats(self, s):
         """STATS_EVERY초 요약 한 줄 (overlay_app_log.txt): 실사용에서 캡처·인식·표시가 얼마나 걸리는지 다음 점검의 근거로."""

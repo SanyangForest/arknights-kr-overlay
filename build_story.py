@@ -78,8 +78,11 @@ class FileIds:
         return self.ids[path]
 
 
-def review_titles(root):
-    """스토리 파일 경로 → (코드, 중국어 제목, 한국어 제목, 태그, 한국어 태그)."""
+def review_titles(root, dict_ko=None):
+    """스토리 파일 경로 → (코드, 중국어 제목, 한국어 제목, 태그, 한국어 태그).
+    한국 서버에 아직 없는 스토리(CN 전용)는 이벤트 이름·스토리 이름·태그를 사전(dict_ko)으로 옮긴다.
+    12-13까지는 비워 둬서 CN 전용 126편이 한국어 제목 없이 나갔다 (그 이름들은 이미 사전에 모두 있었음)."""
+    dict_ko = dict_ko or {}
     def load(region):
         p = root / region / "gamedata/excel/story_review_table.json"
         return json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
@@ -92,8 +95,14 @@ def review_titles(root):
                 continue
             kg, ku = kr_info.get(u["storyId"], (None, {}))
             title = f"{v.get('name') or ''} {u.get('storyName') or ''}".strip()
-            title_ko = f"{(kr.get(kg) or {}).get('name') or ''} {ku.get('storyName') or ''}".strip() if ku else ""
-            out[u["storyTxt"]] = (u.get("storyCode") or "", title, title_ko, u.get("avgTag") or "", ku.get("avgTag") or "")
+            if ku:
+                title_ko = f"{(kr.get(kg) or {}).get('name') or ''} {ku.get('storyName') or ''}".strip()
+                tag_ko = ku.get("avgTag") or ""
+            else:
+                parts = [dict_ko.get(x) for x in (v.get("name") or "", u.get("storyName") or "") if x]
+                title_ko = " ".join(parts) if parts and all(parts) else ""
+                tag_ko = dict_ko.get(u.get("avgTag") or "", "")
+            out[u["storyTxt"]] = (u.get("storyCode") or "", title, title_ko, u.get("avgTag") or "", tag_ko)
     return out
 
 
@@ -150,7 +159,7 @@ def main():
         print("경고: 지난번 파일 id가 없어 1부터 새로 매김 (다음 PC 사전 패치가 커짐)", flush=True)
     ids = FileIds(prev)
     dict_ko = json.loads((out / "dict_zh_ko.json").read_text(encoding="utf-8"))
-    titles = review_titles(root)
+    titles = review_titles(root, dict_ko)
     tmp = out / "story.db.tmp"
     tmp.unlink(missing_ok=True)
     db = sqlite3.connect(tmp)

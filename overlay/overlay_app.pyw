@@ -5,10 +5,12 @@
 - 트레이 아이콘: 왼쪽 클릭 = 번역 표시 켜기/끄기. 오른쪽 클릭 메뉴 = 방송·화면 공유에 보이기, 한국어판처럼 그리기,
   육성 계산기, 점검 기록, 기록 폴더 열기, 종료.
   방송·화면 공유에 보이기는 settings.json(show_in_capture)에 저장해 다음 실행에도 쓴다.
-- 단축키 F9(표시 켜기/끄기), F10(앱 종료)도 그대로 쓴다.
-- 출력과 오류는 overlay_app_log.txt에 남는다 (콘솔 창이 없으므로).
+- 단축키 F9(표시 켜기/끄기), F10(앱 종료)도 그대로 쓴다 (게임 창이 맨 앞일 때만).
+- 출력과 오류는 overlay_app_log.txt에 남는다 (콘솔 창이 없으므로). 앞선 실행 것은 overlay_app_log.1~4.txt로 남기고,
+  파이썬 밖에서 죽어도(DLL 등) 그 순간의 호출 순서를 같은 파일에 남긴다 (faulthandler).
 """
 
+import faulthandler
 import json
 import os
 import sys
@@ -23,7 +25,32 @@ import paths
 HERE = Path(__file__).resolve().parent
 paths.USER.mkdir(parents=True, exist_ok=True)
 LOG = paths.USER / "overlay_app_log.txt"
-sys.stdout = sys.stderr = open(LOG, "w", encoding="utf-8", buffering=1)
+LOG_KEEP = 5  # 이번 실행 + 앞선 4번 (관리자 권한으로 다시 켜면 한 번에 둘씩 쓰므로 넉넉히)
+
+
+def open_app_log():
+    """앞선 실행의 로그를 .1, .2 …로 밀어 두고 새로 연다 (예전에는 실행마다 지워 문제를 알려 줄 근거가 남지 않았음).
+    다른 프로세스가 아직 쓰는 중이라 밀지 못하면(업데이트 적용으로 다시 켤 때) 이어 쓴다."""
+    mode = "w"
+    try:
+        held = LOG.with_name("overlay_app_log.prev.txt")
+        if LOG.exists():
+            LOG.replace(held)  # 이게 안 되면(붙잡혀 있음) 아무것도 밀지 않고 이어 씀
+        for i in range(LOG_KEEP - 1, 1, -1):
+            src = LOG.with_name(f"overlay_app_log.{i - 1}.txt")
+            if src.exists():
+                src.replace(LOG.with_name(f"overlay_app_log.{i}.txt"))
+        if held.exists():
+            held.replace(LOG.with_name("overlay_app_log.1.txt"))
+    except OSError:
+        mode = "a"
+    f = open(LOG, mode, encoding="utf-8", buffering=1)
+    f.write(f"=== {time.strftime('%Y-%m-%d %H:%M:%S')} 시작 (pid {os.getpid()}) {' '.join(sys.argv[1:])}\n")
+    return f
+
+
+sys.stdout = sys.stderr = open_app_log()
+faulthandler.enable(sys.stderr)
 
 import ctypes
 
@@ -41,6 +68,24 @@ DICT = datastore.dict_path()  # 개발: out/dict_zh_ko.json, 배포판: data/pc.
 CAPTURES = paths.CAPTURES
 SETTINGS = paths.SETTINGS
 TITLE = "명일방주 한국어 오버레이"
+# 처음 켤 때 user/settings.json이 없으면 이것으로 만든다. 배포 zip에는 settings.json을 넣지 않는다
+# (0.2까지는 넣어서, 새 판을 같은 폴더에 덮어 풀면 박사 이름 등 설정이 처음으로 돌아갔음)
+DEFAULT_SETTINGS = {"_설명": "nickname: 게임 속 박사 이름(트레이 메뉴 '박사 이름 설정'). render_style: natural(한국어판처럼) / "
+                            "box(상자로 덮기). auto_update: 사전 자동 업데이트",
+                    "nickname": "", "show_in_capture": False, "render_style": "natural", "auto_update": True}
+GAME_WAIT_NOTE = 60  # 켠 뒤 이만큼(초) 게임 창을 못 찾으면 안내 알림 (한 번)
+
+
+def ensure_settings():
+    if not SETTINGS.exists():
+        SETTINGS.write_text(json.dumps(DEFAULT_SETTINGS, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def is_admin():
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except OSError:
+        return False
 
 
 def message(text, error=False):
@@ -73,6 +118,9 @@ class App:
         self.capture_note = None
         self.status = "시작하는 중"
         self.restart = False       # 업데이트 적용을 위해 끝난 뒤 다시 켬
+        self.elevate = False       # 다시 켤 때 관리자 권한으로 (방송 보이기를 켬)
+        self.dict_version = datastore.version() if datastore.USE_PCDB else "개발용"
+        self.ocr_device = None     # 'GPU' / 'CPU' (오버레이가 처음 뜬 뒤 앎)
         self.update_note = None    # "사전 판 … 받음 (다시 켜면 적용)" 등
         self.new_app = None        # 새 앱 버전 정보 (update.json pc_app)
         self.wake = threading.Event()   # 업데이트 스레드 깨우기 ('업데이트 확인' 메뉴, 종료)
@@ -81,6 +129,7 @@ class App:
         self.settings_open = False
         self.icon = pystray.Icon("ak_kr_overlay", make_icon(), TITLE, menu=pystray.Menu(
             M(lambda item: self.status, None, enabled=False),
+            M(lambda item: self.info_line(), None, enabled=False),
             pystray.Menu.SEPARATOR,
             M("설정… (글자 크기·화면 읽기 간격·방송 보이기 등)", self.on_settings),
             M("번역 표시 (F9)", self.on_toggle, checked=lambda item: self.is_visible(), default=True),
@@ -107,6 +156,11 @@ class App:
 
     def is_visible(self):
         return self.overlay.visible if self.overlay else self.visible
+
+    def info_line(self):
+        """트레이 둘째 줄·설정 창 위: 앱 판, 사전 판, OCR 장치 (문제를 알려 줄 때 이 줄을 같이 보내 달라고 함)."""
+        dev = self.ocr_device or "확인 전"
+        return f"앱 {updater.APP_VERSION} · 사전 {self.dict_version or '없음'} · OCR {dev}"
 
     def set_status(self, text):
         if text == self.status:
@@ -137,6 +191,17 @@ class App:
         SETTINGS.write_text(json.dumps(settings, ensure_ascii=False, indent=1), encoding="utf-8")
         if self.overlay:
             self.overlay.events.put(("show_in_capture", self.show_in_capture))
+        self.maybe_elevate()
+
+    def maybe_elevate(self):
+        """방송 보이기를 켰는데 관리자 권한이 아니면 관리자 권한으로 다시 켠다 (UAC 확인 한 번).
+        게임이 관리자 권한으로 돌면 일반 권한으로는 게임 창만 따로 찍지 못한다. 켤 때만 하던 것을 실행 중에도
+        (0.2 읽어보기는 '관리자 권한으로 다시 켜짐'이라고 했지만 실행 중에 켜면 다시 켜지지 않았음)."""
+        if not self.load_settings().get("show_in_capture") or is_admin():
+            return
+        self.icon.notify("방송·화면 공유에 보이게 하려고 관리자 권한으로 다시 켤게요 (확인 창이 한 번 떠요).", TITLE)
+        self.elevate = True
+        self.on_restart()
 
     def interval(self):
         return float(self.load_settings().get("capture_interval", 0.2))
@@ -259,11 +324,19 @@ class App:
         if self.settings_open:
             return
         self.settings_open = True
+        before = bool(self.load_settings().get("show_in_capture"))
+
+        def saved(changes):
+            # 방송 보이기를 이번에 켰을 때만 (UAC를 거절해 일반 권한으로 도는 중이면 저장할 때마다 다시 켜지 않게)
+            nonlocal before
+            if changes.get("show_in_capture") and not before:
+                self.maybe_elevate()
+            before = bool(changes.get("show_in_capture"))
 
         def run():
             try:
                 import settings_window
-                settings_window.open_window(TITLE)
+                settings_window.open_window(TITLE, info=self.info_line(), on_save=saved)
             except Exception:  # noqa: BLE001
                 traceback.print_exc()
             finally:
@@ -313,17 +386,29 @@ class App:
         if self.overlay:
             self.overlay.stop.set()
 
+    def on_icon_ready(self, icon):
+        """트레이 아이콘이 뜬 뒤 (pystray 스레드): 켜졌다는 알림. 예전에는 켜도 아무 표시가 없어 켜진 줄 몰랐다."""
+        icon.visible = True
+        icon.notify(f"켜졌어요 ({self.info_line()}). 게임을 창 모드로 켜면 번역이 시작돼요. "
+                    "작업 표시줄 오른쪽 '한' 아이콘을 오른쪽 클릭하면 메뉴가 나와요.", TITLE)
+
     def run(self):
-        threading.Thread(target=self.icon.run, daemon=True).start()
+        threading.Thread(target=self.icon.run, kwargs={"setup": self.on_icon_ready}, daemon=True).start()
         if datastore.USE_PCDB:
             threading.Thread(target=self.update_loop, daemon=True).start()
         matcher = None
+        waiting_since, told = time.monotonic(), False
         while not self.quit.is_set():
             game = overlay.find_game_window()
             if not game:
                 self.set_status("게임을 기다리는 중")
+                if not told and time.monotonic() - waiting_since >= GAME_WAIT_NOTE:
+                    told = True
+                    self.icon.notify("게임 창을 아직 못 찾았어요. 중국 서버 PC판 클라이언트(明日方舟)를 창 모드로 켜 주세요. "
+                                     "에뮬레이터(MuMu 등)와 전체 화면은 지원하지 않아요.", TITLE)
                 self.quit.wait(2)
                 continue
+            told = True  # 게임을 끈 뒤 다시 기다릴 때는 안내하지 않음 (처음 켰을 때 못 찾는 경우만)
             if matcher is None:
                 self.set_status("사전 불러오는 중")
                 matcher = Matcher(str(DICT))
@@ -334,6 +419,10 @@ class App:
             if not self.visible:
                 ov.toggle()
             self.overlay = ov
+            if self.ocr_device is None:
+                dev = overlay.ocr_engine_providers(ov.worker)
+                self.ocr_device = "GPU" if "Dml" in dev or "CUDA" in dev else "CPU (느림)"
+                print(f"OCR 장치: {dev}", flush=True)
             self.set_status("번역 중")
             ov.run()  # 게임 종료·F10·트레이 '종료'까지
             self.overlay = None
@@ -350,7 +439,7 @@ def relaunch_as_admin():
     게임이 관리자 권한으로 돌아 일반 권한으로는 게임 창을 따로 찍지 못하고, 그러면 오버레이가
     다시 캡처에서 빠져 디스코드·OBS에 안 보인다. 거절하면 False (일반 권한으로 그냥 켬).
     """
-    if ctypes.windll.shell32.IsUserAnAdmin() or not App.load_settings().get("show_in_capture"):
+    if "--no-elevate" in sys.argv or is_admin() or not App.load_settings().get("show_in_capture"):
         return False
     # 배포판(exe)은 자기 자신을, 개발에서는 pythonw로 이 파일을 다시 실행
     args = "" if paths.FROZEN else f'"{Path(__file__).resolve()}"'
@@ -372,6 +461,10 @@ def selftest(images):
         f.write(f"사전 {len(matcher.keys):,}개 ({time.perf_counter() - t:.1f}초)\n")
         worker = overlay.Worker(None, matcher, queue.Queue(), offline=True)
         f.write(f"OCR 장치: {overlay.ocr_engine_providers(worker)}\n스토리 대본: {'있음' if worker.story else '없음'}\n")
+        import screens
+        tpls = sorted((paths.CODE / "templates").glob("*.png"))
+        ok = sum(screens.imread(p, 0) is not None for p in tpls)
+        f.write(f"글자 그림: {ok}/{len(tpls)}개 읽음\n앱 {updater.APP_VERSION}, 사전 판 {datastore.version() if datastore.USE_PCDB else '개발용'}\n")
         for path in images:
             img = Image.open(path).convert("RGB")
             t = time.perf_counter()
@@ -391,6 +484,7 @@ def arg_value(name):
 
 
 def main():
+    ensure_settings()
     after = arg_value("--after-pid")
     if after:
         # 업데이트 적용으로 다시 켠 것: 앞 프로세스가 끝나 pc.db를 놓을 때까지 기다린다 (안 기다리면 pc.db가 잠겨
@@ -435,7 +529,11 @@ def main():
         # 새 프로세스는 이 프로세스가 끝날 때까지 기다린 뒤(--after-pid) pc.db를 바꾼다
         datastore.close_all()
         args = ("" if paths.FROZEN else f'"{Path(__file__).resolve()}" ') + f"--after-pid {os.getpid()}"
-        ctypes.windll.shell32.ShellExecuteW(None, "open", sys.executable, args, str(paths.BASE if paths.FROZEN else HERE), 1)
+        cwd = str(paths.BASE if paths.FROZEN else HERE)
+        # 방송 보이기를 켜서 다시 켜는 것이면 관리자 권한으로. UAC를 거절하면 일반 권한으로 (다시 묻지 않게 --no-elevate)
+        if not (app.elevate and ctypes.windll.shell32.ShellExecuteW(None, "runas", sys.executable, args, cwd, 1) > 32):
+            ctypes.windll.shell32.ShellExecuteW(None, "open", sys.executable, args + (" --no-elevate" if app.elevate else ""),
+                                                cwd, 1)
 
 
 if __name__ == "__main__":

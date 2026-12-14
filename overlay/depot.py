@@ -16,6 +16,7 @@ import cv2
 import numpy as np
 
 import paths
+import screens
 
 TEMPLATES = paths.MAA_ITEMS  # 없으면 창고 인식만 꺼짐 (배포판에는 넣지 않음)
 INVENTORY = paths.USER_DATA / "inventory.json"
@@ -53,7 +54,7 @@ class Depot:
     def __init__(self):
         files = sorted(TEMPLATES.glob("*.png"))
         self.ids = [f.stem for f in files]
-        self.T = np.stack([_vec(cv2.imread(str(f))) for f in files]) if files else None
+        self.T = np.stack([_vec(screens.imread(f)) for f in files]) if files else None
 
     def cells(self, bgr):
         """아이템 칸 [(cx, cy, r)] 위→아래, 왼→오른."""

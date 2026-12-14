@@ -19,6 +19,9 @@ ROOT = Path(__file__).resolve().parent
 OUT = ROOT / "out"
 GAME = ROOT / "data" / "gamedata"
 BLOBS = ["glossary.tsv", "skill_levels.json", "recruit.json", "screen_vocab.json"]
+# 코드와 함께 묶던 고칠 일이 잦은 파일 (overlay/): 'app/이름'으로 넣어 사전 패치로 고친다 (datastore.app_text).
+# 0.2까지는 exe 옆(_internal/app)에만 있어 OCR 별칭 한 줄을 고쳐도 240MB zip을 다시 받아야 했다
+APP_BLOBS = ["ocr_aliases.tsv", "screens.json", "marquee.tsv"]
 # 정보 패널·육성 계산기가 읽는 게임 표 (overlay/drops.py, owned.py, planner.py)
 TABLES = {"cn": ["stage_table", "item_table", "character_table", "skill_table", "gamedata_const"],
           "kr": ["item_table", "character_table", "skill_table"]}
@@ -38,6 +41,8 @@ def build(out, version=None):
     db.executemany("INSERT INTO dict VALUES (?, ?)", raw.items())
     for name in BLOBS:
         db.execute("INSERT INTO blobs VALUES (?, ?)", (name, (OUT / name).read_text(encoding="utf-8")))
+    for name in APP_BLOBS:
+        db.execute("INSERT INTO blobs VALUES (?, ?)", (f"app/{name}", (ROOT / "overlay" / name).read_text(encoding="utf-8")))
     for region, names in TABLES.items():
         for n in names:
             data = (GAME / region / "gamedata" / "excel" / f"{n}.json").read_text(encoding="utf-8")
