@@ -47,7 +47,7 @@ from layout import merge_lines
 from matcher import HAN, Matcher, display, edge_of, normalize
 from ocr_engine import CachedOCR, make_ocr, providers
 from recruit import Recruit
-from screens import classify, labels_for, load_screens
+from screens import classify, drop_card_misreads, labels_for, load_screens
 from story import Story
 from vocab import LEARN_KINDS, ScreenVocab
 
@@ -288,33 +288,77 @@ SHELL_CLASSES = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"
                  "TopLevelWindowForOverflowXamlIsland", "#32768"}  # 바탕화면·작업 표시줄·트레이·메뉴
 
 
-COVER_HIDE_ALL = 0.6  # 맨 앞의 다른 창이 게임 화면을 이 비율 넘게 덮으면 오버레이를 통째로 숨김
+COVER_HIDE_ALL = 0.6  # 다른 창들이 게임 화면을 이 비율 넘게 덮으면 오버레이를 통째로 숨김
+COVER_EVERY = 0.1     # 덮은 창은 이 시간(초)마다 다시 살핌 (Tk 스레드가 30ms마다 부르므로)
+DWMWA_CLOAKED = 14
+_cover_cache = (None, 0.0, None)  # (게임 창, 살핀 때, 결과)
 
 
-def foreground_cover(hwnd):
-    """맨 앞의 다른 프로그램 창이 게임 화면 위에 겹친 부분: ((x0, y0, x1, y1) 게임 화면 좌표, 덮은 비율). 없으면 None.
+def cover_of(rects, w, h):
+    """게임 화면(w x h)에 겹친 창 자리들 → (자리들, 덮은 비율). 겹친 창끼리는 한 번만 센다. 없으면 None."""
+    if not rects:
+        return None
+    grid = np.zeros((40, 64), bool)
+    for x0, y0, x1, y1 in rects:
+        grid[round(y0 / h * 40):round(y1 / h * 40), round(x0 / w * 64):round(x1 / w * 64)] = True
+    return tuple(rects), float(grid.mean())
 
-    다른 모니터에 있거나 바탕화면·작업 표시줄이면 None.
+
+def window_cover(hwnd):
+    """다른 프로그램 창들이 게임 화면 위에 겹친 부분: (((x0, y0, x1, y1), ...) 게임 화면 좌표, 덮은 비율). 없으면 None.
+
+    게임보다 위에 쌓인 창을 모두 본다. 예전에는 맨 앞 창 하나만 봐서, 모니터 1에서 다른 일을 하는 동안 모니터 2에서 게임을 덮은
+    창(디스코드 화면 공유 보기) 위에 번역 상자가 그대로 떠 있었다 (12-17). 게임이 맨 앞이면 보지 않는다.
     """
-    fg = user32.GetForegroundWindow()
-    if not fg or fg == hwnd:
+    global _cover_cache
+    if user32.GetForegroundWindow() == hwnd:
         return None
-    try:
-        if win32gui.GetClassName(fg) in SHELL_CLASSES:
-            return None
-        fx0, fy0, fx1, fy1 = win32gui.GetWindowRect(fg)
-        gx0, gy0, gx1, gy1 = win32gui.GetWindowRect(hwnd)
-    except win32gui.error:
-        return None
-    # 게임 창 안에 딱 들어가는 창은 게임이 띄운 것 (공지·이벤트 공지는 다른 프로세스 PlatformProcess가 게임 위에 띄움)
-    if fx0 >= gx0 - 4 and fy0 >= gy0 - 4 and fx1 <= gx1 + 4 and fy1 <= gy1 + 4:
-        return None
+    now = time.time()
+    game, at, found = _cover_cache
+    if game != hwnd or not 0 <= now - at < COVER_EVERY:
+        try:
+            found = _find_cover(hwnd)
+        except win32gui.error:  # 살피는 사이 창이 닫힘
+            found = None
+        _cover_cache = (hwnd, now, found)
+    return found
+
+
+def _find_cover(hwnd):
     x, y, w, h = client_rect(hwnd)
-    ox0, oy0 = max(x, fx0) - x, max(y, fy0) - y
-    ox1, oy1 = min(x + w, fx1) - x, min(y + h, fy1) - y
-    if ox1 <= ox0 or oy1 <= oy0 or w <= 0 or h <= 0:
+    if w <= 0 or h <= 0:
         return None
-    return (ox0, oy0, ox1, oy1), (ox1 - ox0) * (oy1 - oy0) / (w * h)
+    rects = []
+    for o in windows_above(hwnd):
+        if not win32gui.IsWindowVisible(o) or win32gui.IsIconic(o):
+            continue
+        wx0, wy0, wx1, wy1 = win32gui.GetWindowRect(o)
+        ox0, oy0, ox1, oy1 = max(x, wx0), max(y, wy0), min(x + w, wx1), min(y + h, wy1)
+        if ox1 <= ox0 or oy1 <= oy0:
+            continue
+        # 클릭이 지나가는 창(우리 오버레이, 디스코드·그래픽 드라이버 오버레이), 바탕화면·작업 표시줄, 다른 가상 데스크톱에 숨은 창,
+        # 게임 창 안에 딱 들어가는 창(게임이 띄운 공지: 다른 프로세스 PlatformProcess가 게임 위에 띄움)은 덮은 것이 아님
+        cloaked = wintypes.DWORD()
+        ctypes.windll.dwmapi.DwmGetWindowAttribute(wintypes.HWND(o), DWMWA_CLOAKED, ctypes.byref(cloaked), 4)
+        if (win32gui.GetWindowLong(o, win32con.GWL_EXSTYLE) & win32con.WS_EX_TRANSPARENT or cloaked.value
+                or win32gui.GetClassName(o) in SHELL_CLASSES or inside_game(o, hwnd)):
+            continue
+        # 눈에 안 보이는 큰 창: 겹친 자리 한가운데를 짚었을 때 게임이 잡히면 비치는 창
+        hit = win32gui.WindowFromPoint(((ox0 + ox1) // 2, (oy0 + oy1) // 2))
+        if hit and win32gui.GetAncestor(hit, win32con.GA_ROOT) == hwnd:
+            continue
+        rects.append((ox0 - x, oy0 - y, ox1 - x, oy1 - y))
+    return cover_of(rects, w, h)
+
+
+def windows_above(hwnd):
+    """게임 창보다 위에 쌓인 창들 (위아래 순서를 따라 올라감). 올라가는 사이 순서가 바뀌어 맴돌지 않게 500개까지만."""
+    o = user32.GetWindow(hwnd, win32con.GW_HWNDPREV)
+    for _ in range(500):
+        if not o:
+            return
+        yield o
+        o = user32.GetWindow(o, win32con.GW_HWNDPREV)
 
 
 POPUP_TITLE = "UIPlatform"  # 게임이 따로 띄우는 창 (PlatformProcess, Qt): 공지, 위수 협의 전적 등
@@ -377,7 +421,7 @@ def game_active(hwnd, always=False):
     if always:
         if user32.IsIconic(hwnd):
             return False
-        cover = foreground_cover(hwnd)
+        cover = window_cover(hwnd)
         return not (cover and cover[1] > COVER_HIDE_ALL)
     return is_game_foreground(hwnd)
 
@@ -469,6 +513,27 @@ class HotKeys:
                 pressed.add(vk)
             self.down[vk] = now_down
         return pressed if focused else set()
+
+
+class ClickWatch:
+    """게임을 왼쪽 클릭했는지 본다 (버튼 상태를 읽기만 하고, 누른 자리·횟수는 남기지 않는다).
+
+    게임 버튼은 손을 뗄 때 눌리므로 떼는 순간을 클릭으로 센다 (끌어서 넘기는 것도 떼는 순간 한 번).
+    30ms마다 보는 사이 눌렀다 뗀 짧은 클릭은 '앞서 본 뒤 눌렸음' 비트로 잡는다.
+    """
+
+    def __init__(self, state=None):
+        self.state = state or user32.GetAsyncKeyState
+        self.vk = win32con.VK_RBUTTON if user32.GetSystemMetrics(win32con.SM_SWAPBUTTON) else win32con.VK_LBUTTON
+        self.down = False
+
+    def poll(self, on_game):
+        """이번에 게임을 클릭했으면 True. on_game: 게임이 맨 앞이고 커서가 게임 화면 안인가 (버튼이 떼어졌을 때만 불러 봄)."""
+        s = self.state(self.vk) & 0xFFFF
+        now_down = bool(s & 0x8000)
+        released = (self.down and not now_down) or (s & 1 and not now_down)
+        self.down = now_down
+        return bool(released and on_game())
 
 
 def sample_bg(arr, box, pad=1):
@@ -703,6 +768,7 @@ class Worker(threading.Thread):
         self.prev_thumb = None
         self.motion = np.zeros((108, 192), dtype=np.float32)  # 픽셀별 최근 변화 빈도
         self.sched = read_sched.ReadScheduler()  # 언제 OCR할지 (바뀌는 중이면 미룸)
+        self.wake = threading.Event()  # 클릭: 다음 캡처까지 쉬던 것을 깨움
         self.cleared = False  # 지난 OCR 뒤 화면 전환을 이미 알렸음 (바뀌는 동안 한 번만)
         self.recorder = None
         self.missing = set()  # 이번 실행에서 번역하지 못한 글 (overlay_missing.tsv에 한 번씩 적음)
@@ -786,14 +852,24 @@ class Worker(threading.Thread):
                 traceback.print_exc()
                 time.sleep(1)
 
+    def on_click(self):
+        """게임을 클릭함 (Tk 스레드가 부름): 쉬던 일꾼을 깨우고 잠시 자주 찍고 읽는다 (read_sched.py)."""
+        self.sched.on_click(time.time())
+        self.wake.set()
+
+    def _rest(self):
+        """다음 캡처까지 쉴 시간. 클릭 직후에는 짧게."""
+        return min(self.interval, read_sched.CLICK_POLL) if self.sched.in_click(time.time()) else self.interval
+
     def _loop(self):
         next_at = 0.0
         while self.running:
             # 쉬는 시간은 앞 캡처를 시작한 때부터 잰다: 인식(0.2~0.5초)이 끝난 뒤에 간격만큼 또 쉬지 않게
             wait = next_at - time.perf_counter()
             if wait > 0:
-                time.sleep(wait)
-            next_at = time.perf_counter() + self.interval
+                self.wake.wait(wait)
+            self.wake.clear()
+            next_at = time.perf_counter() + self._rest()
             self._send_stats()
             if not self.enabled or not game_active(self.game, self.always):
                 continue
@@ -851,11 +927,10 @@ class Worker(threading.Thread):
             items, lines = self.analyze(arr, w, h)
             ms = (time.perf_counter() - t) * 1000
             self.stats["analyze"].append(ms)
-            self.sched.on_read(tuple(sorted(it["zh"] for it in items)))
             self.out.put(("result", ((x, y, w, h), items, ms, arr, self.animated, t_cap, gray)))
             # OCR을 한 화면 뒤에는 간격만큼 온전히 쉰다. 앞 캡처 시작 기준만 쓰면 인식이 간격보다 길 때 찍기·OCR이
             # 쉬지 않고 이어져 게임 부담이 다시 늘고('통신 장애'의 원인이었음), 트레이 '화면 읽기 간격'의 뜻도 바뀐다
-            next_at = time.perf_counter() + self.interval
+            next_at = time.perf_counter() + self._rest()
             if self.recorder:
                 self.recorder.save(arr, lines)
 
@@ -873,7 +948,7 @@ class Worker(threading.Thread):
         self.out.put(("fast", (geometry, found, arr, gray, t_cap)))
 
     def _detect_change(self, thumb, t_cap):
-        """축소 화면(thumb)으로 지금 OCR할지 정한다 → (까닭 '변화'/'안 멈춤'/'강제' 또는 None, 지난 OCR 화면과 다른가).
+        """축소 화면(thumb)으로 지금 OCR할지 정한다 → (까닭 '변화'/'안 멈춤'/'클릭'/'강제' 또는 None, 지난 OCR 화면과 다른가).
 
         지난번 OCR한 화면과 달라도 바로 앞 캡처와도 다르면(아직 바뀌는 중) 미룬다 (read_sched.py, 가라앉기).
         화면 전환은 미루지 않고 처음 본 캡처에서 바로 오버레이에 ('clear', (찍은 시각, 앞서 인식한 화면을 찍은 시각,
@@ -918,7 +993,6 @@ class Worker(threading.Thread):
                 self.motion[:] = 0
             else:
                 self.motion[mask] = 0
-            self.sched.reset()
             kind = "전환" if whole else "부분 전환"
             self.stats["why"][kind] = self.stats["why"].get(kind, 0) + 1
             print(f"화면 {kind} (변화 {diff:.1f}, 바뀐 비율 {whole_ratio:.0%})", flush=True)
@@ -933,7 +1007,8 @@ class Worker(threading.Thread):
         """게임 화면 한 장 → (번역 상자 항목들, 합친 OCR 줄들). 녹화 화면 재생(replay.py)도 이것을 쓴다."""
         result, _ = self.ocr(arr)
         # 사전에서 통째로 찾은 줄은 그대로 (나눠 찾기·조각 번역으로 겨우 맞춘 줄만 나눠 본다)
-        result = split_gaps(result or [], arr, lambda t: (self.lookup(t) or ("split",))[0] not in ("split", "segment"))
+        result = drop_card_misreads(result or [], h)  # 윗줄('剩余可放置角色：0')과 합쳐지기 전에
+        result = split_gaps(result, arr, lambda t: (self.lookup(t) or ("split",))[0] not in ("split", "segment"))
         items = []
         # 지금 어느 화면인지 알면 그 화면에서 자주 틀리는 OCR 문구를 바로잡을 수 있다 (ocr_aliases.tsv)
         screen = classify([text for _, text, _ in result or []], self.screens)
@@ -1344,13 +1419,14 @@ class Overlay:
         self.stop = threading.Event()  # 밖(트레이 앱)에서 끝낼 때
         self.exit_reason = None        # 'F10' / '게임 종료' / '종료 요청'
         self.geometry = None
-        self.cover = None  # 게임 화면을 덮은 다른 창의 자리 (게임 화면 좌표)
+        self.cover = None  # 게임 화면을 덮은 다른 창들의 자리 (게임 화면 좌표)
         self.shown_items = {}  # 상자 id → {"item": ..., "misses": n, "born": 처음 그린 시각}
         self.next_id = 0
         self.fading = False  # 서서히 나타나는 상자가 있어 곧 다시 그려야 함
         self.log = open_log()
         self.trace_log = open(LOG.with_name("overlay_trace.txt"), "w", encoding="utf-8")
         self.hotkeys = HotKeys((VK_F9, VK_F10))
+        self.clicks = ClickWatch()
         self.tick_errors = 0
         self.root.after(30, self.tick)
 
@@ -1419,6 +1495,13 @@ class Overlay:
                     traceback.print_exc()
         self.root.destroy()
 
+    def _cursor_on_game(self):
+        if not is_game_foreground(self.game):
+            return False
+        x, y, w, h = client_rect(self.game)
+        cx, cy = win32gui.GetCursorPos()
+        return x <= cx < x + w and y <= cy < y + h
+
     def _tick_once(self):
         """tick 한 번. 끝냈으면 True."""
         keys = self.hotkeys.poll(is_game_foreground(self.game))
@@ -1433,6 +1516,9 @@ class Overlay:
             return True
         if VK_F9 in keys:
             self.toggle()
+        if self.clicks.poll(self._cursor_on_game):
+            self.worker.on_click()
+            self.trace("클릭")
 
         # 게임이 맨 앞이 아니면 오버레이를 숨김 (보일 때도 포커스는 뺏지 않음)
         show = self.visible and game_active(self.game, self.always) and not self.push_broken
@@ -1442,7 +1528,7 @@ class Overlay:
 
         changed = False
         # 다른 프로그램 창이 게임 화면 일부를 덮으면 그 창과 겹치는 상자는 그리지 않는다
-        cover = foreground_cover(self.game) if show and self.always else None
+        cover = window_cover(self.game) if show and self.always else None
         cover = cover[0] if cover else None
         if cover != self.cover:
             self.cover = cover
@@ -1498,8 +1584,8 @@ class Overlay:
         why = s["why"]
         hit, total = s["ocr_hit"]
         print(f"통계 {s['span']:.0f}초: 캡처 {len(cap)}회 평균 {sum(cap) / len(cap):.0f}ms 최대 {max(cap):.0f}ms"
-              f" | OCR {sum(why.get(k, 0) for k in ('변화', '안 멈춤', '강제'))}회 (변화 {why.get('변화', 0)},"
-              f" 안 멈춤 {why.get('안 멈춤', 0)}, 강제 {why.get('강제', 0)}) 미룸 {why.get('미룸', 0)}"
+              f" | OCR {sum(why.get(k, 0) for k in ('변화', '안 멈춤', '클릭', '강제'))}회 (변화 {why.get('변화', 0)},"
+              f" 안 멈춤 {why.get('안 멈춤', 0)}, 클릭 {why.get('클릭', 0)}, 강제 {why.get('강제', 0)}) 미룸 {why.get('미룸', 0)}"
               f" | 전환 {why.get('전환', 0)}, 부분 전환 {why.get('부분 전환', 0)}"
               f" | 인식 p50 {_pct(an, 0.5):.0f}ms p90 {_pct(an, 0.9):.0f}ms"
               f" | 글자 캐시 {hit / total if total else 0:.0%} | 기억으로 띄움 {mem} (찾음 {s['mem']})"
@@ -1901,7 +1987,7 @@ class Overlay:
 
         now, layers, fading = time.time(), [], False
         for entry in sorted(self.shown_items.values(), key=order):
-            if self.cover and boxes_overlap(entry["item"]["box"], self.cover):
+            if self.cover and any(boxes_overlap(entry["item"]["box"], c) for c in self.cover):
                 continue
             # 상자 그림은 항목이 바뀔 때만 새로 그린다 (서서히 나타나는 동안 여러 번 올려도 가볍게)
             if entry.get("layer_for") is not entry["item"]:

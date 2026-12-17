@@ -1,6 +1,7 @@
 """게임 화면 판정 (screens.json의 고정 문구로 지금 어느 화면인지 알아낸다)."""
 
 import json
+import re
 from pathlib import Path
 
 import cv2
@@ -117,6 +118,24 @@ def labels_for(screen_id, screens, w, h, ocr=(), image=None):
             out.append((box, l["zh"], l["ko"], l.get("vertical", False)))
         return out
     return []
+
+
+CARD_TOP = 0.8   # 전투 배치 카드의 코스트 줄은 화면 높이의 이 아래 (1280x800에서 0.84)
+CARD_MISREAD = re.compile(r"(?=.*信)[来信馆人入\dA-Za-z\s\-.,，、]{1,12}")
+BATTLE_MARKS = ("可放置角色", "接管作战", "代理指挥作战")
+
+
+def is_card_misread(text, y, h):
+    """전투 배치 카드의 직군 아이콘과 코스트를 글자로 잘못 읽은 모양인가 (메딕 아이콘 + '15' → '来信' → '편지').
+    화면 맨 아래쪽(y = 줄 위쪽)에 있고 '信'과 숫자·영문·함께 잘못 나오는 글자만으로 된 줄."""
+    return y >= h * CARD_TOP and bool(CARD_MISREAD.fullmatch(text.strip()))
+
+
+def drop_card_misreads(result, h):
+    """전투 화면이면 OCR 결과에서 위의 잘못 읽은 줄을 뺀다 (이름이 정말 '来信'인 스토리가 있어 다른 화면은 그대로)."""
+    if not any(m in text for _, text, _ in result for m in BATTLE_MARKS):
+        return result
+    return [r for r in result if not is_card_misread(r[1], min(p[1] for p in r[0]), h)]
 
 
 def classify(texts, screens):

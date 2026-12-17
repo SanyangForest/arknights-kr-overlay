@@ -162,7 +162,7 @@ def test_late_result_does_not_survive_clear():
     assert not o.shown_items
 
 
-def _run_sched(states, sig=lambda t: "같음", dt=0.2):
+def _run_sched(states, dt=0.2):
     """states: 캡처마다 화면 번호 (같은 번호 = 픽셀까지 같은 화면). 읽은 시각 목록.
     dirty = 마지막으로 읽은 화면과 다름, moving = 바로 앞 캡처와 다름 (처음 캡처는 비교할 것이 없어 멈춘 것으로)."""
     s, reads, read_state, prev = read_sched.ReadScheduler(), [], None, None
@@ -171,47 +171,109 @@ def _run_sched(states, sig=lambda t: "같음", dt=0.2):
         if s.decide(t, st != read_state, prev is not None and st != prev):
             reads.append(t)
             read_state = st
-            s.on_read(sig(t))
         prev = st
     return s, reads
 
 
 def test_settle_waits_for_typewriter():
     """글자가 한 자씩 그려지는 1초 동안은 읽지 않고, 멈춘 첫 캡처에서 한 번 읽는다 (덜 그려진 조각을 번역하지 않음)."""
-    _, reads = _run_sched([0, 0, 0, 1, 2, 3, 4, 5, 5, 5, 5], sig=lambda t: t)
+    _, reads = _run_sched([0, 0, 0, 1, 2, 3, 4, 5, 5, 5, 5])
     assert reads == [0.0, 1.6], reads  # 처음 화면, 그리고 다 그려진 뒤 첫 캡처에서만
 
 
 def test_settle_bounded_on_busy_screen():
-    """쉬지 않고 바뀌는 화면(전투)도 SETTLE_MAX마다는 읽지만, 캡처마다 읽지는 않는다."""
-    _, reads = _run_sched(list(range(30)), sig=lambda t: t)
+    """쉬지 않고 바뀌는 화면(전투)도 1초마다는 읽지만, 캡처마다 읽지는 않는다."""
+    _, reads = _run_sched(list(range(30)))
     gaps = [round(b - a, 3) for a, b in zip(reads, reads[1:])]
-    assert reads and all(g >= read_sched.SETTLE_MAX for g in gaps) and len(reads) <= 5, reads
+    assert reads and all(read_sched.READ_EVERY <= g <= read_sched.READ_EVERY + 0.2 for g in gaps), reads
 
 
-def test_force_backoff_on_still_screen():
-    """멈춘 화면에서 다시 읽은 결과가 같으면 강제 간격이 2→4→8초로 늘고, 결과가 바뀌거나 화면이 넘어가면 처음으로."""
-    s, reads = _run_sched([0] * 120)
-    gaps = [round(b - a, 1) for a, b in zip(reads, reads[1:])]
-    assert gaps[:4] == [2.0, 4.0, 8.0, 8.0], gaps
-    s.on_read("다른 글")
-    assert s.force == read_sched.FORCE_MIN
-    s.on_read("다른 글")
-    assert s.force == 2 * read_sched.FORCE_MIN
-    s.reset()
-    assert s.force == read_sched.FORCE_MIN
+def test_still_screen_read_every_second():
+    """가만히 있는 화면도 1초마다 다시 읽는다 (작은 글이 바뀐 것은 화면 비교로 못 잡을 수 있음)."""
+    _, reads = _run_sched([0] * 26)
+    assert [round(b - a, 1) for a, b in zip(reads, reads[1:])] == [1.0] * 5, reads
 
 
-def test_force_read_waits_for_small_motion():
-    """지난 OCR 화면과 다르다고 할 만큼은 아닌 작은 변화가 이어지는 중이면 강제 읽기도 멈출 때까지(한계 있음) 미룬다."""
+def _run_clicks(clicks, moving=True, dirty=True, n=40, dt=0.1):
+    """clicks: 클릭한 때(초). 캡처 n장 동안 읽은 (시각, 까닭). 0초에 이미 한 번 읽은 것으로 시작."""
+    s, reads, clicks = read_sched.ReadScheduler(), [], list(clicks)
+    assert s.decide(0.0, True, False) == "변화"
+    for i in range(1, n):
+        t = round(i * dt, 3)
+        while clicks and clicks[0] <= t:
+            s.on_click(clicks.pop(0))
+        why = s.decide(t, dirty, moving)
+        if why:
+            reads.append((t, why))
+    return reads
+
+
+def test_click_reads_sooner_on_busy_screen():
+    """쉬지 않고 바뀌는 화면에서 클릭하면 1초를 기다리지 않고 0.2초 안에 읽기 시작하고, 잠시 자주 읽다가 1초 간격으로 돌아간다."""
+    reads = _run_clicks([1.45])
+    after = [t for t, _ in reads if t > 1.45]
+    assert 1.45 + read_sched.CLICK_FIRST <= after[0] <= 1.45 + 0.2, reads
+    assert 4 <= len([t for t in after if t <= 1.45 + read_sched.CLICK_WINDOW]) <= 6, reads
+    late = [t for t in after if t > 1.45 + read_sched.CLICK_WINDOW]
+    assert late and all(b - a >= read_sched.READ_EVERY - 0.01 for a, b in zip(late, late[1:])), reads
+
+
+def test_fast_clicking_does_not_starve_reads():
+    """대사를 넘기듯 0.2초마다 계속 클릭해도 1초 안에는 읽는다 (클릭이 읽기를 끝없이 미루지 않게)."""
+    for every in (0.05, 0.2):  # 0.05초마다 = CLICK_FIRST가 지나기 전에 또 클릭
+        reads = [0.0] + [t for t, _ in _run_clicks([every * k for k in range(1, 80)])]
+        assert len(reads) >= 3 and max(b - a for a, b in zip(reads, reads[1:])) <= read_sched.READ_EVERY + 0.2, reads
+
+
+def test_rereads_once_after_mid_change_read():
+    """바뀌는 중에 읽은 뒤 아주 조금만 더 바뀌고 멈추면 (글 끝 한 글자) 한 번 더 읽고, 그 뒤로는 강제 간격까지 쉰다."""
     s = read_sched.ReadScheduler()
     assert s.decide(0.0, True, False) == "변화"
-    s.on_read("a")
-    assert s.decide(2.2, False, True) is None
-    assert s.decide(2.4, False, False) == "강제"
-    s.on_read("b")
-    assert s.decide(2.6 + 2.0, False, True) is None
-    assert s.decide(2.4 + 2.0 + read_sched.SETTLE_MAX, False, True) == "강제"  # 계속 움직여도 한계에서는 읽음
+    assert s.decide(0.2, True, True) is None and s.decide(1.2, True, True) == "안 멈춤"
+    assert s.decide(1.4, False, True) is None
+    assert s.decide(1.6, False, False) == "변화"
+    assert s.decide(1.8, False, False) is None and s.decide(2.0, False, False) is None
+
+
+def test_click_rereads_still_screen_once():
+    """화면 비교로는 안 바뀐 것 같아도 클릭하면 한 번은 다시 읽는다 (한 번뿐)."""
+    reads = _run_clicks([0.5], moving=False, dirty=False, n=14)
+    assert [w for _, w in reads] == ["클릭"] and reads[0][0] <= 0.9, reads
+
+
+def test_click_wakes_worker():
+    """클릭하면 다음 캡처까지 쉬던 일꾼이 바로 깨고, 잠시 더 자주 찍는다."""
+    w = make_worker()
+    w.interval, w.wake = 0.2, __import__("threading").Event()
+    assert w._rest() == 0.2
+    w.on_click()
+    assert w.wake.is_set() and w._rest() == read_sched.CLICK_POLL
+    w.sched.click_at -= read_sched.CLICK_WINDOW + 0.1
+    assert w._rest() == 0.2
+
+
+def test_click_watch():
+    """게임 위에서 왼쪽 버튼을 뗀 순간만 클릭으로 센다."""
+    seq, on = [], [True]
+    c = ov.ClickWatch(state=lambda vk: seq.pop(0))
+    seq[:] = [0x8001, 0x8000, 0, 0]
+    assert [c.poll(lambda: on[0]) for _ in range(4)] == [False, False, True, False]
+    seq[:] = [1, 0]          # 두 번 보는 사이 짧게 눌렀다 뗌
+    assert [c.poll(lambda: on[0]) for _ in range(2)] == [True, False]
+    on[0] = False            # 다른 창을 클릭
+    seq[:] = [-32767, 0]
+    assert [c.poll(lambda: on[0]) for _ in range(2)] == [False, False]
+
+
+def test_battle_cards_not_read_as_letter():
+    """전투 배치 카드의 메딕 아이콘·코스트를 '来信'(편지)으로 읽은 줄만 빼고, 다른 화면의 진짜 '来信'은 둔다."""
+    from screens import drop_card_misreads
+    q = lambda y: [(0, y), (60, y), (60, y + 30), (0, y + 30)]
+    cards = [(q(673), t, 0.9) for t in ("来信", "来信M信A信", "N信", "信", "来信入", "信来信", "来信-", "来信18")]
+    rest = [(q(631), "剩余可放置角色：0", 0.9), (q(720), "接管作战", 0.9), (q(300), "来信", 0.9), (q(700), "信赖提升", 0.9)]
+    assert drop_card_misreads(cards + rest, 800) == rest
+    story = [(q(673), "来信", 0.9), (q(100), "剧情回顾", 0.9)]
+    assert drop_card_misreads(story, 800) == story
 
 
 def test_worker_settles_typewriter_and_clears_once():
@@ -233,10 +295,10 @@ def test_worker_settles_typewriter_and_clears_once():
         why, _ = w._detect_change(thumb_of(frame(LABELS + [((100, 500), text)])), t)
         if why:
             reads.append((round(t, 1), len(text)))
-    # 그리는 동안은 바뀌기 시작한 지 SETTLE_MAX가 지날 때만, 다 그려진 뒤에는 첫 캡처에서 온전한 글로 한 번
+    # 그리는 동안은 1초가 지날 때마다만, 다 그려진 뒤에는 첫 캡처에서 온전한 글로 한 번
     partial = [r for r in reads if r[1] < len(text)]
     assert reads[-1][1] == len(text) and len([r for r in reads if r[1] == len(text)]) == 1, reads
-    assert len(partial) <= 2, reads  # 예전에는 그려지는 캡처마다(17번) 읽음
+    assert len(partial) <= 3, reads  # 예전에는 그려지는 캡처마다(17번) 읽음
     assert all(k != "clear" for k, _ in list(w.out.queue)), "글자가 그려지는 것은 화면 전환이 아님"
 
     # 화면 전환 효과(0.6초 동안 밝아짐): 알림은 처음 한 번, OCR은 멈춘 뒤 한 번
@@ -410,6 +472,52 @@ def test_hotkeys_only_when_game_in_front():
     assert hk.poll(True) == {ov.VK_F10}
 
 
+def test_cover_ratio_counts_overlap_once():
+    """게임을 덮은 창이 여럿이면 겹친 부분은 한 번만 센다 (최대화한 창 두 개가 덮어도 1)."""
+    assert ov.cover_of([], 1280, 800) is None
+    full = (0, 0, 1280, 800)
+    assert ov.cover_of([full, full], 1280, 800) == ((full, full), 1.0)
+    assert abs(ov.cover_of([(0, 0, 640, 800), (320, 0, 640, 800)], 1280, 800)[1] - 0.5) < 0.02
+
+
+def test_window_above_game_is_seen_when_not_foreground():
+    """맨 앞 창이 아니어도 게임보다 위에 쌓여 덮은 창을 찾고, 클릭이 지나가는 창(오버레이)은 세지 않는다."""
+    import tkinter as tk
+    import win32con
+    import win32gui
+    roots = []
+
+    def window(geom):
+        r = tk.Tk()
+        r.overrideredirect(True)
+        r.geometry(geom)
+        r.update()
+        roots.append(r)
+        return int(r.wm_frame(), 16) or r.winfo_id()
+    try:
+        game, over = window("400x300+60+60"), window("400x400+260+40")
+        flags = win32con.SWP_NOMOVE | win32con.SWP_NOSIZE | win32con.SWP_NOACTIVATE
+        win32gui.SetWindowPos(game, win32con.HWND_TOPMOST, 0, 0, 0, 0, flags)
+        win32gui.SetWindowPos(over, win32con.HWND_TOPMOST, 0, 0, 0, 0, flags)
+        real, ov.user32 = ov.user32, types.SimpleNamespace(GetForegroundWindow=lambda: 0, GetWindow=ov.user32.GetWindow,
+                                                              GetClientRect=ov.user32.GetClientRect,
+                                                              ClientToScreen=ov.user32.ClientToScreen)
+        try:
+            ov._cover_cache = (None, 0.0, None)
+            rects, ratio = ov.window_cover(game)
+            assert any(abs(r[0] - 200) <= 2 and r[2] == 400 for r in rects) and ratio >= 0.45, (rects, ratio)
+            ex = win32gui.GetWindowLong(over, win32con.GWL_EXSTYLE)
+            win32gui.SetWindowLong(over, win32con.GWL_EXSTYLE, ex | win32con.WS_EX_LAYERED | win32con.WS_EX_TRANSPARENT)
+            ov._cover_cache = (None, 0.0, None)
+            found = ov.window_cover(game)
+            assert not found or not any(abs(r[0] - 200) <= 2 and r[2] == 400 for r in found[0]), found
+        finally:
+            ov.user32 = real
+    finally:
+        for r in roots:
+            r.destroy()
+
+
 def test_tick_survives_error_then_quits():
     """화면 반영 중 예외가 나도 tick은 계속 돌아 트레이 종료·F10이 듣는다 (0.2: 예외 하나로 끌 수도 없게 멈춤)."""
     import win32gui
@@ -425,6 +533,7 @@ def test_tick_survives_error_then_quits():
     o.log, o.trace_log = io.StringIO(), io.StringIO()
     keys = [0]
     o.hotkeys = ov.HotKeys((ov.VK_F9, ov.VK_F10), state=lambda vk: keys[0] if vk == ov.VK_F10 else 0)
+    o.clicks = ov.ClickWatch(state=lambda vk: 0)
 
     def boom(kind, payload):
         raise RuntimeError("시험용 예외")

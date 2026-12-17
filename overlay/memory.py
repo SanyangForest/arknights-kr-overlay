@@ -26,6 +26,7 @@ import cv2
 import numpy as np
 
 import paths
+from screens import is_card_misread
 
 FOLDER = paths.USER_DATA / "screen_memory"
 FP_SIZE = (48, 27)        # 장면 지문 크기 (가로, 세로)
@@ -109,6 +110,7 @@ class ScreenMemory:
             except (OSError, EOFError, pickle.PickleError, KeyError):
                 pass
             self._drop_names()
+            self._drop_card_misreads()
             self._reindex()
 
     def _drop_names(self):
@@ -120,6 +122,16 @@ class ScreenMemory:
         self._keep_entries(keep)
         self.dirty = True
         print(f"화면 기억: 박사 이름이 든 글 {dropped}개 버림", flush=True)
+
+    def _drop_card_misreads(self):
+        """전투 배치 카드의 직군 아이콘을 '来信'(편지)으로 잘못 읽고 배운 것을 버린다 (12-17 전에 배운 것, OCR 쪽은 screens.py)."""
+        keep = [i for i, e in enumerate(self.entries)
+                if not is_card_misread(e["item"].get("zh", ""), e["item"]["box"][1], self.size[1])]
+        dropped = len(self.entries) - len(keep)
+        if dropped:
+            self._keep_entries(keep)
+            self.dirty = True
+            print(f"화면 기억: 배치 카드를 잘못 읽은 글 {dropped}개 버림", flush=True)
 
     def _keep_entries(self, keep):
         """entries 중 keep 번호들만 남기고 장면의 번호를 고친다."""
