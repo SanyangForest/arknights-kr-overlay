@@ -2,7 +2,6 @@ package com.akkr.overlay
 
 import android.Manifest
 import android.app.Activity
-import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -455,9 +454,8 @@ class MainActivity : Activity() {
 
     /** 접근성 설정에서 이 앱의 서비스가 켜져 있나 */
     private fun a11yEnabled(): Boolean {
-        val me = ComponentName(this, ReaderService::class.java).flattenToString()
         val list = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
-        return list.split(':').any { it.equals(me, ignoreCase = true) }
+        return serviceListed(list, packageName, ReaderService::class.java.name)
     }
 
     private fun refresh() {

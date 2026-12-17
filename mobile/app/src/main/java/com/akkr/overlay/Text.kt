@@ -1,6 +1,15 @@
 package com.akkr.overlay
 
 /**
+ * 켜진 접근성 서비스 목록('패키지/클래스'를 ':'로 이은 설정값)에 이 서비스가 있나.
+ * 기기나 다른 앱에 따라 클래스를 줄여 '패키지/.클래스'로 적어 두기도 한다 (긴 이름하고만 비교해, 켜져 있는데 '꺼짐'으로 나왔음).
+ */
+internal fun serviceListed(list: String, pkg: String, cls: String): Boolean = list.split(':').any { item ->
+    val (p, c) = item.trim().split('/', limit = 2).takeIf { it.size == 2 } ?: return@any false
+    p.equals(pkg, ignoreCase = true) && (if (c.startsWith(".")) p + c else c).equals(cls, ignoreCase = true)
+}
+
+/**
  * 글자 정리. PC판 overlay/matcher.py의 normalize()·skeleton()과 똑같아야
  * 사전(export_dict.py가 PC판 정리 결과를 키로 저장)과 맞는다.
  */
