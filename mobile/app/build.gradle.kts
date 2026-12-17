@@ -17,8 +17,8 @@ android {
         applicationId = "com.akkr.overlay"
         minSdk = 26
         targetSdk = 35
-        versionCode = 47
-        versionName = "0.47"
+        versionCode = 48
+        versionName = "0.48"
         // 요즘 안드로이드 폰(64비트 ARM)용 OCR 라이브러리만 넣어 설치 파일을 줄임
         ndk { abiFilters += "arm64-v8a" }
         buildConfigField("String", "UPDATE_URL", "\"$updateUrl\"")
@@ -45,6 +45,12 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+}
+
+// 시험이 사전(assets/dict.db)을 직접 읽는다. 입력으로 적어 두지 않으면 사전만 바뀌었을 때 Gradle이 UP-TO-DATE로 시험을 건너뛴다
+// (12-17 발행 때 새 사전을 시험하지 않은 채 통과로 나왔음)
+tasks.withType<Test>().configureEach {
+    inputs.files("src/main/assets/dict.db").withPropertyName("dict")
 }
 
 dependencies {

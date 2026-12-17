@@ -24,6 +24,7 @@ CN 업데이트를 반영해 사전을 고치고, 폰·PC 사용자에게 내보
 
 ## 2. 시험
 
+- 게임 데이터가 바뀌어 폰 시험(MatcherParityTest)이 실패하면: `mobile/app/build/parity_diffs.tsv`의 `NEW` 줄을 먼저 봅니다. 새 공식 번역으로 바뀐 것뿐이면 `python mobile/make_cases.py`로 기준을 다시 만들고, 뜻이 틀어진 것은 `extra/override.tsv`에서 바로잡습니다.
 - PC: `overlay/`의 `test_*.py`, 맨 위의 `test_*.py` (publish_update.py가 모두 돌림)
 - 폰: `mobile\gradlew.bat --offline testDebugUnitTest`
 
