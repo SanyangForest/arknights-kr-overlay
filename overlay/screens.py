@@ -122,6 +122,8 @@ def labels_for(screen_id, screens, w, h, ocr=(), image=None):
 
 CARD_TOP = 0.8   # 전투 배치 카드의 코스트 줄은 화면 높이의 이 아래 (1280x800에서 0.84)
 CARD_MISREAD = re.compile(r"(?=.*信)[来信馆人入\dA-Za-z\s\-.,，、]{1,12}")
+# 스테이지 정보의 클리어 별(육각형 셋)을 읽은 것: '燃燃烧'(→ '연소'가 별을 덮음)·'燃燃燃'·'燃烦烦'. 진짜 '燃烧'(연소)는 두 글자라 걸리지 않음
+STAR_MISREAD = re.compile(r"燃[燃烦][燃烦烧]*")
 BATTLE_MARKS = ("可放置角色", "接管作战", "代理指挥作战")
 
 
@@ -131,8 +133,10 @@ def is_card_misread(text, y, h):
     return y >= h * CARD_TOP and bool(CARD_MISREAD.fullmatch(text.strip()))
 
 
-def drop_card_misreads(result, h):
-    """전투 화면이면 OCR 결과에서 위의 잘못 읽은 줄을 뺀다 (이름이 정말 '来信'인 스토리가 있어 다른 화면은 그대로)."""
+def drop_icon_misreads(result, h):
+    """OCR 결과에서 아이콘을 글자로 잘못 읽은 줄을 뺀다: 클리어 별은 어느 화면이든, 배치 카드는 전투 화면에서만
+    (이름이 정말 '来信'인 스토리가 있어 다른 화면은 그대로)."""
+    result = [r for r in result if not STAR_MISREAD.fullmatch(r[1].strip())]
     if not any(m in text for _, text, _ in result for m in BATTLE_MARKS):
         return result
     return [r for r in result if not is_card_misread(r[1], min(p[1] for p in r[0]), h)]

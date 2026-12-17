@@ -47,7 +47,7 @@ from layout import merge_lines
 from matcher import HAN, Matcher, display, edge_of, normalize
 from ocr_engine import CachedOCR, make_ocr, providers
 from recruit import Recruit
-from screens import classify, drop_card_misreads, labels_for, load_screens
+from screens import classify, drop_icon_misreads, labels_for, load_screens
 from story import Story
 from vocab import LEARN_KINDS, ScreenVocab
 
@@ -288,6 +288,7 @@ SHELL_CLASSES = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"
                  "TopLevelWindowForOverflowXamlIsland", "#32768"}  # 바탕화면·작업 표시줄·트레이·메뉴
 
 
+RECOLOR = 40  # 다시 읽은 글의 배경색·글자색(0~255)이 이보다 달라졌으면 원문 지운 조각과 글자색을 새로
 COVER_HIDE_ALL = 0.6  # 다른 창들이 게임 화면을 이 비율 넘게 덮으면 오버레이를 통째로 숨김
 COVER_EVERY = 0.1     # 덮은 창은 이 시간(초)마다 다시 살핌 (Tk 스레드가 30ms마다 부르므로)
 DWMWA_CLOAKED = 14
@@ -742,6 +743,23 @@ def item_from(m, box, how, zh, ko, arr, **extra):
             "ink": ink_size(arr, box, bg, m["line_h"], vertical) if ko else None, **extra}
 
 
+def recolor(it, arr):
+    """번역 상자의 배경색·글자색을 지금 화면(arr)에서 다시 잰 새 항목 (원문 지운 조각도 새로 만들게 뺌).
+
+    화면 기억은 배울 때의 색을 갖고 있는데, 창이 나타나는 중이라 어두울 때 배웠으면 밝은 화면에서 원문이 안 지워지고
+    글자색도 달랐다 ('작전 개시'·'대리 지휘+' 버튼에 원문이 겹쳐 보임, 12-17).
+    """
+    bg = plate_bg(arr, it["box"], sample_bg(arr, it["box"]))
+    return {**{k: v for k, v in it.items() if k != "patch"}, "bg": bg, "fg": sample_fg(arr, it["box"], bg)}
+
+
+def color_changed(a, b):
+    """두 항목의 배경색이나 글자색이 눈에 띄게 다른가 (한쪽이 글자색을 못 쟀으면 배경색만)."""
+    def far(p, q):
+        return p is not None and q is not None and max(abs(x - y) for x, y in zip(p, q)) > RECOLOR
+    return far(a.get("bg"), b.get("bg")) or far(a.get("fg"), b.get("fg"))
+
+
 class Worker(threading.Thread):
     """화면이 바뀌면 OCR → 사전 매칭을 하고 결과를 큐에 넣는다."""
 
@@ -1007,7 +1025,7 @@ class Worker(threading.Thread):
         """게임 화면 한 장 → (번역 상자 항목들, 합친 OCR 줄들). 녹화 화면 재생(replay.py)도 이것을 쓴다."""
         result, _ = self.ocr(arr)
         # 사전에서 통째로 찾은 줄은 그대로 (나눠 찾기·조각 번역으로 겨우 맞춘 줄만 나눠 본다)
-        result = drop_card_misreads(result or [], h)  # 윗줄('剩余可放置角色：0')과 합쳐지기 전에
+        result = drop_icon_misreads(result or [], h)  # 윗줄('剩余可放置角色：0')과 합쳐지기 전에
         result = split_gaps(result, arr, lambda t: (self.lookup(t) or ("split",))[0] not in ("split", "segment"))
         items = []
         # 지금 어느 화면인지 알면 그 화면에서 자주 틀리는 OCR 문구를 바로잡을 수 있다 (ocr_aliases.tsv)
@@ -1747,6 +1765,7 @@ class Overlay:
             same_place = iou(a, b) >= SAME_PLACE_IOU or covered_ratio(a, b) >= 0.7 or covered_ratio(b, a) >= 0.7
             grows = area(b) > area(a) * KEEP_GROW or len(normalize(it["zh"])) > len(normalize(cur["item"]["zh"]))
             if cur["item"]["ko"] == it["ko"] and same_place and len(it["zh"]) <= SHORT_TEXT and not grows:
+                changed |= self._fix_colors(cur, it, arr, animated)
                 continue
             if extends(cur["item"], it):
                 cur["born"] = 0.0  # 조각 → 온전한 글: 서서히 다시 나타나지 않고 바로 바꿈
@@ -1817,6 +1836,28 @@ class Overlay:
             print(f"인식+매칭 {ms:4.0f}ms, 표시 중 {len(self.shown_items)}개", flush=True)
         return changed
 
+    def _fix_colors(self, entry, it, arr, animated):
+        """다시 읽은 글(it)의 자리는 처음 상자(entry) 그대로 두되, 창이 나타나는 중에 띄워 색이 달라졌으면 원문을 다시 지우고
+        글자색도 맞춘다. 고쳤으면 True.
+
+        처음 한 번은 바로, 그 뒤로는 새 색이 두 번 잇달아 같을 때만: 기반시설의 '生产中'처럼 깜빡이는 글을 읽을 때마다 고치면
+        번역도 깜빡인다. 늘 움직이는 배경 위도 같은 까닭으로 하지 않는다.
+        """
+        old = entry["item"]
+        if arr is None or not old["ko"] or old["how"] in render.PANELS or not color_changed(old, it):
+            entry["color_seen"] = None
+            return False
+        if animated is not None and self._animated_ratio(old["box"], animated) > MOTION_ITEM:
+            return False
+        # 다시 읽은 상자는 몇 px 달라 색도 조금 다르게 잴 수 있으니, 처음 상자 자리에서 잰 색으로 한 번 더 견준다
+        new = recolor(old, arr)
+        before, entry["color_seen"] = entry.get("color_seen"), new
+        if not color_changed(old, new) or (entry.get("color_fixed") and (before is None or color_changed(before, new))):
+            return False
+        entry["item"], entry["color_fixed"] = render.attach_patch(new, arr), True
+        self.trace(f"색 고침 {old['zh'][:20]}")
+        return True
+
     def _set_geometry(self, geometry):
         if geometry == self.geometry:
             return False
@@ -1867,7 +1908,7 @@ class Overlay:
             if any(covered_ratio(it["box"], e["item"]["box"]) >= 0.5 or covered_ratio(e["item"]["box"], it["box"]) >= 0.5
                    for e in self.shown_items.values() if e["item"]["how"] not in render.PANELS):
                 continue
-            render.attach_patch(it, arr)
+            it = render.attach_patch(recolor(it, arr), arr)  # 색은 배울 때가 아니라 지금 화면 것으로
             # 글자 그림은 지금 화면이 아니라 기억에 저장된 것: 지금 화면 조각을 쓰면 그 자리가 가려져 있어도 늘 '그대로 있음'
             self.shown_items[sid] = {"item": it, "misses": 0, "born": 0.0 if self._came_back(it) else now,
                                      "added": t, "hits": 1, "crop": crop if crop is not None else crop_of(gray, it["box"])}

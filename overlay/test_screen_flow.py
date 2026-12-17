@@ -267,13 +267,98 @@ def test_click_watch():
 
 def test_battle_cards_not_read_as_letter():
     """전투 배치 카드의 메딕 아이콘·코스트를 '来信'(편지)으로 읽은 줄만 빼고, 다른 화면의 진짜 '来信'은 둔다."""
-    from screens import drop_card_misreads
+    from screens import drop_icon_misreads
     q = lambda y: [(0, y), (60, y), (60, y + 30), (0, y + 30)]
     cards = [(q(673), t, 0.9) for t in ("来信", "来信M信A信", "N信", "信", "来信入", "信来信", "来信-", "来信18")]
     rest = [(q(631), "剩余可放置角色：0", 0.9), (q(720), "接管作战", 0.9), (q(300), "来信", 0.9), (q(700), "信赖提升", 0.9)]
-    assert drop_card_misreads(cards + rest, 800) == rest
+    assert drop_icon_misreads(cards + rest, 800) == rest
     story = [(q(673), "来信", 0.9), (q(100), "剧情回顾", 0.9)]
-    assert drop_card_misreads(story, 800) == story
+    assert drop_icon_misreads(story, 800) == story
+
+
+def test_clear_stars_not_read_as_burning():
+    """스테이지 정보의 클리어 별 셋을 '燃燃烧'으로 읽은 줄은 빼고 (번역 '연소'가 별을 덮었음), 진짜 '燃烧'은 둔다."""
+    from screens import drop_icon_misreads
+    q = [(1009, 81), (1191, 81), (1191, 155), (1009, 155)]
+    stars = [(q, t, 0.9) for t in ("燃燃烧", "燃燃燃", "燃烦烦", "燃燃燃燃", "燃燃")]
+    real = [(q, t, 0.9) for t in ("燃烧", "燃烧损伤", "注目礼")]
+    assert drop_icon_misreads(stars + real, 800) == real
+
+
+def _dim_button(dim):
+    a = np.full((800, 1280, 3), (0, 150, 220), np.uint8)
+    im = Image.fromarray(a)
+    ImageDraw.Draw(im).text((600, 300), "开始行动", font=FONT, fill=(255, 255, 255))
+    return (np.asarray(im).astype(np.float32) * dim).astype(np.uint8)
+
+
+def _leftover(entry, f):
+    """번역 상자의 원문 지운 조각에 남은 원문 글자 픽셀 비율 (f의 글자 = 흰색)."""
+    patch, (ox, oy) = entry["item"]["patch"]
+    p = np.asarray(patch)[:, :, :3].astype(int)
+    return (p.min(axis=2) > 150).mean()
+
+
+def test_memory_box_uses_colors_of_current_screen():
+    """어둡게 깔린 화면에서 배운 글도 지금 화면의 색으로 원문을 지우고 글자색을 맞춘다 ('작전 개시' 버튼)."""
+    bx = bbox(600, 300, "开始行动")
+    dark, f = _dim_button(0.45), _dim_button(1.0)
+    mem = {**item("开始行动", bx, "작전 개시"), "bg": (0, 67, 99), "fg": (114, 114, 114), "mem_crop": ov.crop_of(gray_of(dark), bx)}
+    o = make_overlay()
+    o.screen_event("fast", (GEOM, [mem], f, gray_of(f), time.time()))
+    e = next(iter(o.shown_items.values()))
+    assert e["item"]["bg"] == (0, 150, 220) and min(e["item"]["fg"]) > 230, (e["item"]["bg"], e["item"]["fg"])
+    assert _leftover(e, f) < 0.01, _leftover(e, f)
+
+
+def test_reread_fixes_colors_after_fade_in():
+    """나타나는 중(어두울 때)에 띄운 상자는 밝아진 뒤 다시 읽을 때 원문 지운 조각과 글자색을 고친다. 색이 그대로면 손대지 않는다."""
+    bx = bbox(600, 300, "开始行动")
+    o = make_overlay()
+    for k, dim in enumerate((0.45, 1.0, 1.0)):
+        f = _dim_button(dim)
+        it = ov.recolor(item("开始行动", bx, "작전 개시"), f)
+        o.screen_event("result", (GEOM, [it], 1, f, None, time.time(), gray_of(f)))
+        e = next(iter(o.shown_items.values()))
+        if k == 1:
+            fixed = e["item"]
+            assert fixed["bg"] == (0, 150, 220) and _leftover(e, f) < 0.01, (fixed["bg"], _leftover(e, f))
+    assert e["item"] is fixed and sum("색 고침" in x for x in o.trace_lines) == 1, o.trace_lines
+
+
+def test_erasing_keeps_line_above():
+    """원문을 지울 때 바로 윗줄 글자('OPERATION UR-5')의 아랫부분까지 지우지 않고, 원문은 모두 지운다."""
+    import render
+    img = Image.new("RGB", SIZE, (20, 24, 27))
+    d = ImageDraw.Draw(img)
+    d.text((600, 300), "注目礼", font=FONT, fill=(250, 250, 250))
+    x0, y0, x1, y1 = bx = bbox(600, 300, "注目礼")
+    top = ImageFont.truetype("C:/Windows/Fonts/msyh.ttc", 18)
+    b = top.getbbox("UR-5 1102")[3]
+    d.text((600, y0 - 2 - b), "UR-5 1102", font=top, fill=(250, 250, 250))  # 아랫줄 상자 2px 위까지
+    a = np.asarray(img)
+    patch, (ox, oy) = render.make_patch(a, bx, (20, 24, 27), y1 - y0, (250, 250, 250))
+    out = img.convert("RGBA")
+    out.alpha_composite(patch, (x0 + ox, y0 + oy))
+    out = np.asarray(out.convert("RGB")).astype(int)
+    assert np.abs(out[:y0] - a[:y0].astype(int)).max() < 40, "윗줄이 지워짐"
+    assert out[y0:y1, x0:x1].max() < 80, "원문이 남음"
+
+
+def test_blinking_text_does_not_recolor_every_read():
+    """깜빡이는 글('生产中')은 읽을 때마다 색이 달라도 번역을 매번 다시 칠하지 않는다. 바뀐 색이 이어지면 그때 맞춘다."""
+    bx = bbox(600, 300, "开始行动")
+    o = make_overlay()
+
+    def read(dim):
+        f = _dim_button(dim)
+        o.screen_event("result", (GEOM, [ov.recolor(item("开始行动", bx, "작전 개시"), f)], 1, f, None, time.time(), gray_of(f)))
+        return sum("색 고침" in x for x in o.trace_lines)
+    for k in range(8):
+        n = read((1.0, 0.6, 0.35)[k % 3])
+    assert n == 1, o.trace_lines
+    read(0.35)
+    assert read(0.35) == 2, o.trace_lines
 
 
 def test_worker_settles_typewriter_and_clears_once():

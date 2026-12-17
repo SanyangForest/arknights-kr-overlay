@@ -141,8 +141,16 @@ def make_patch(arr, box, bg, line_h, fg=None):
     mask[iy0:iy1, ix0:ix1] = text.astype(np.uint8) * 255
     k = max(3, m * 2 + 1)
     mask = cv2.dilate(mask, np.ones((k, k), np.uint8))
+    clean = ~far
+    if not busy and fg is not None:
+        near = neighbour_ink(crop, far, (x0 - cx0, y0 - cy0, x1 - cx0, y1 - cy0), fg, line_h)
+        if near.any():
+            # 글자 둘레의 흐린 픽셀까지 남기고, 지운 자리를 메우는 데도 쓰지 않는다 (얼룩이 번짐)
+            near = cv2.dilate(near.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool)
+            mask[near] = 0
+            clean &= ~near
     # 배경이 단색 계열(버튼·패널)이면 배경색과 비슷한 픽셀로 먼저 메운다 (버튼 밖 색이 스며들지 않게)
-    filled = fill_from_around(crop, mask, line_h, None if busy else ~far) if mask.any() else crop
+    filled = fill_from_around(crop, mask, line_h, None if busy else clean) if mask.any() else crop
     # 덮을 범위: 상자 + m, 그 바깥 m은 서서히 투명하게
     alpha = np.zeros(diff.shape, np.float32)
     alpha[iy0:iy1, ix0:ix1] = 1.0
@@ -150,6 +158,34 @@ def make_patch(arr, box, bg, line_h, fg=None):
     alpha = np.clip(alpha * 2.0, 0, 1)
     rgba = np.dstack([filled, (alpha * 255).astype(np.uint8)])
     return Image.fromarray(rgba, "RGBA"), (cx0 - x0, cy0 - y0)
+
+
+def neighbour_ink(crop, far, box, fg, line_h):
+    """far(배경과 다른 픽셀) 중 상자 밖에서 들어온 이웃 글자: 조각 위·아래 가장자리에 닿고 대부분이 상자 밖에 있으며,
+    글자 크기이고 원문과 글자색이 비슷한 덩어리 (버튼·알약 판 바깥의 배경이나 테두리 선은 해당 없음). 같은 쪽에 둘 넘게 있을 때만
+    글줄로 본다 (그림·아이콘 조각 하나가 남아 얼룩지지 않게).
+
+    상자보다 조금 넓게 지우므로 바로 윗줄 글자의 아랫부분이 같이 지워졌다 (스테이지 이름 위의 'OPERATION UR-5', 12-17).
+    상자 밖으로 조금 나온 원문 획은 조각 가장자리까지 닿지 않거나 대부분이 상자 안이라 그대로 지운다.
+    """
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(far.astype(np.uint8), connectivity=8)
+    H, W = far.shape
+    x, y, w, h, size = stats.T
+    # 한 글자, 또는 글자끼리 붙어 길고 낮으면서 속이 빈 것 ('OPERATION'). 꽉 찬 것은 테두리 선
+    letter = (w <= line_h) | ((h <= line_h * 0.5) & (size < w * h * 0.65))
+    edge = ((y == 0) | (y + h == H)) & (x > 0) & letter & (size >= 4)
+    x0, y0, x1, y1 = (max(0, v) for v in box)
+    inside = np.bincount(labels[y0:y1, x0:x1].ravel(), minlength=n)
+    other = edge & (inside < size * 0.2)
+    other[0] = False
+    for i in np.flatnonzero(other):
+        # 얇은 글자는 가장자리 흐린 픽셀이 대부분이라, 글자색에 가장 가까운 쪽 픽셀로 견준다
+        dist = np.abs(crop[labels == i].astype(np.int16) - np.array(fg, dtype=np.int16)).max(axis=1)
+        other[i] = np.percentile(dist, 20) < 80
+    for side in (y == 0, y + h == H):
+        if (other & side).sum() < 2:
+            other &= ~side
+    return other[labels]
 
 
 def text_color(bg, fg=None):
