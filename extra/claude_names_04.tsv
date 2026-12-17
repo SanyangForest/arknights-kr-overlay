@@ -19,10 +19,10 @@ zh	ko	source
 增援	증원	claude
 回报	보답	claude
 最终的成果	최종 성과	claude
-待开发区Ⅰ	미개발 구역 I	claude
-待开发区Ⅱ	미개발 구역 II	claude
-待开发区Ⅲ	미개발 구역 III	claude
-高危待开发区	고위험 미개발 구역	claude
+待开发区Ⅰ	미개척 구역 I	claude
+待开发区Ⅱ	미개척 구역 II	claude
+待开发区Ⅲ	미개척 구역 III	claude
+高危待开发区	고위험 미개척 구역	claude
 较量	겨루기	claude
 不灭	불멸	claude
 锋利	예리함	claude
@@ -107,7 +107,7 @@ zh	ko	source
 初探沼泽	늪지 첫 탐사	claude
 初探矿区	광산 지대 첫 탐사	claude
 初探地块	지역 첫 탐사	claude
-勇闯待开发区	미개발 구역 돌파	claude
+勇闯待开发区	미개척 구역 돌파	claude
 强者的证明	강자의 증명	claude
 强者无需证明	강자에게 증명은 필요 없다	claude
 实力	실력	claude
@@ -711,7 +711,7 @@ zh	ko	source
 罗德岛制式双刀	로도스 아일랜드 제식 쌍검	claude
 “致我们的老大”	'우리 보스에게'	claude
 谬因证章	아프리사 배지	claude
-第三相态	제3의 상태	claude
+第三相态	제3위상	claude
 沟通小助手	소통 꼬마 조수	claude
 “独属自己的一隅”	'나만의 한구석'	claude
 机械师证章	메커니스트 배지	claude
@@ -738,7 +738,7 @@ zh	ko	source
 好时节	좋은 시절	claude
 游击手	유격수	claude
 士兵们	병사들	claude
-激动的种植园主	흥분한 농장주	claude
+激动的种植园主	흥분한 플랜테이션 주인	claude
 塔吉克&巴罗	타지크&바로	claude
 惊慌的平民	당황한 시민	claude
 绝望的平民	절망한 시민	claude
