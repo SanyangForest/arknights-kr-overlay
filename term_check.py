@@ -7,6 +7,8 @@
    '우리 표기'는 어긋난 줄들에 공통으로 많이 나오고 다른 데선 드문 낱말로 짐작한 것. 기본으로는 그런 낱말이 있고,
    그 낱말을 공식 문장(같은 용어가 든 것)이 --max-alt(기본 10%) 미만으로만 쓰는 용어만 보인다
    (엄마/어머니처럼 공식도 섞어 쓰는 말, 문맥 따라 풀어 쓴 말은 빼려고). --all이면 모두.
+3) 한섭 헤드헌팅(배너) 이름 중 사전에 없는 것. 배너 ID가 서버마다 달라 build_dict가 짝짓지 못한다.
+   여는 순서와 뜻으로 중섭 이름을 찾아 extra/override.tsv에 넣는다 (한정 배너는 LMTGSID가 두 서버에서 같음).
 
 출력 열: 원문, 공식 번역 (공식 문장 비율), 우리 표기, 줄 수(사전에 실제로 쓰이는 줄/전체), 예시 파일:줄.
 공식 번역 뒤의 *는 공식 문장 속 괄호 짝(build_dict의 bracket)에서 나온 것이라 덜 확실하다는 뜻.
@@ -18,8 +20,10 @@
 
 import argparse
 import bisect
+import json
 import re
 import sys
+import time
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -85,6 +89,22 @@ def guess_ours(kos, official_ko, corpus_df, n_corpus):
         if lift >= 20 and lift * n > score:
             best, score = t, lift * n
     return best
+
+
+# 짝을 확인했지만 사전에 넣지 않는 한섭 배너: 万象伶仃은 통합 전략에도 있고 그쪽 공식 번역(외로운 만상)이 따로 있음
+BANNER_SKIP = {"만상고독"}
+
+
+def unused_banners(d):
+    """한섭 gacha_table의 배너 이름 가운데 사전 번역으로 한 번도 안 쓰인 것 [(여는 날, 이름)]."""
+    path = ROOT / "data/gamedata/kr/gamedata/excel/gacha_table.json"
+    if not path.exists():
+        return []
+    used = {ko for ko, _ in d.values()} | BANNER_SKIP
+    first = {}
+    for p in json.loads(path.read_text(encoding="utf-8"))["gachaPoolClient"]:
+        first.setdefault(p["gachaPoolName"], p["openTime"])
+    return sorted((time.strftime("%Y-%m-%d", time.localtime(t)), ko) for ko, t in first.items() if ko not in used)
 
 
 def main():
@@ -213,6 +233,10 @@ def main():
     print("원문\t공식 (비율)\t우리 표기(추정)\t줄(쓰임/전체, 맞게 쓴 줄)\t예시")
     for t, o, ok, n_off, guess, eff, tot, hit, ex in table2[:a.top]:
         print(f"{t}\t{o} ({ok}/{n_off} {ok / n_off:.0%})\t{guess}\t{eff}/{tot}, 맞음 {hit}\t{ex}")
+    missed = unused_banners(d)
+    print(f"\n[3] 한섭 헤드헌팅 이름 중 사전에 없는 것: {len(missed)}개 (서버마다 ID가 달라 자동으로 짝지어지지 않음 → extra/override.tsv에 추가)")
+    for opened, ko in missed:
+        print(f"{opened}\t{ko}")
     if a.tsv:
         with open(a.tsv, "w", encoding="utf-8", newline="") as f:
             f.write("kind\tzh\tofficial\tofficial_rate\tours\teffective\tlines\tok_lines\tsample\n")

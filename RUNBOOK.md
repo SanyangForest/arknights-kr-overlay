@@ -20,7 +20,7 @@ CN 업데이트를 반영해 사전을 고치고, 폰·PC 사용자에게 내보
 3. `out/untranslated.tsv`의 새 글을 번역합니다. 이름은 한국 서버 공식 → namu.wiki → arca.live → 직접 순.
    손으로 고친 번역은 `unify_names.py`의 RULES나 `chunks/*.out.part*.jsonl`에 넣습니다 (`extra/claude_*.tsv`만 고치면
    다음 `merge_translations.py`가 되돌림).
-4. `term_check.py`로 공식 용어와 다른 우리 용어를 봅니다 (읽기만 함).
+4. `term_check.py`로 공식 용어와 다른 우리 용어를 봅니다 (읽기만 함). `[3]`에 나온 한섭 배너 이름은 ID가 서버마다 달라 자동으로 짝지어지지 않은 것이니, 여는 순서와 뜻으로 중섭 이름을 찾아 `extra/override.tsv`에 넣습니다.
 
 ## 2. 시험
 
