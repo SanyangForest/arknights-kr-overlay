@@ -85,10 +85,10 @@ zh	ko	source
 “征服者”德莱昂	'정복자' 데 레온	claude
 埃尔伯特	엘버트	claude
 “异端”埃尔伯特	'이단' 엘버트	claude
-卡德霍，黑流之源	카데호, 블랙 플로우의 근원	claude
+卡德霍，黑流之源	카데호, 흑류의 근원	claude
 痛楚化身	고통의 화신	claude
 洛伦茨，扰动之谬	로렌츠, 교란의 오류	claude
-源阶方	원계방	claude
+源阶方	오리지늄 상전이 큐브	claude
 玻利瓦尔，症结之核	볼리바르, 병폐의 핵심	claude
 未名的荒原	이름 없는 황야	claude
 沉沦之人	침몰한 자	claude
@@ -454,7 +454,7 @@ Logos的骨笔	로고스의 뼈 펜	claude
 未冷的	식지 않은	claude
 南方往事	남방의 지난 일	claude
 循光	빛을 따라	claude
-沉沦于黑流，浮起幻梦或骸骨	블랙 플로우에 가라앉아, 환몽 혹은 해골로 떠오르다	claude
+沉沦于黑流，浮起幻梦或骸骨	흑류에 가라앉아, 환몽 혹은 해골로 떠오르다	claude
 一棵发光的小树	빛나는 작은 나무	claude
 特科马没有新鲜事	테코마에 새로운 일은 없다	claude
 佩洛梦漫记	페로 꿈 여행기	claude
@@ -468,7 +468,7 @@ Logos的骨笔	로고스의 뼈 펜	claude
 未定型的现在	정해지지 않은 현재	claude
 疑云中的未来	의혹 속의 미래	claude
 快速参考	빠른 참고	claude
-黑流数据库	블랙 플로우 데이터베이스	claude
+黑流数据库	흑류 데이터베이스	claude
 解码进展	해독 진행도	claude
 永无安宁	영원히 안식은 없다	claude
 痛苦将息	고통이 잦아들다	claude
@@ -493,7 +493,7 @@ Logos的骨笔	로고스의 뼈 펜	claude
 灰坑	잿구덩이	claude
 玻利瓦尔肤层	볼리바르 피부층	claude
 甜美的伤口	달콤한 상처	claude
-血色空脉	핏빛 빈 맥	claude
+血色空脉	핏빛의 공맥	claude
 卡德霍之颅	카데호의 두개골	claude
 源流交汇处	원류 합류점	claude
 盲目者所见	맹목자가 본 것	claude
@@ -527,7 +527,7 @@ Logos的骨笔	로고스의 뼈 펜	claude
 我不饿	배고프지 않다	claude
 想要一个能节省力气的	힘을 아낄 수 있는 게 갖고 싶어	claude
 想要一个可以保值的	가치가 유지되는 게 갖고 싶어	claude
-想要一个树海特色纪念品	숲 특색 기념품이 갖고 싶어	claude
+想要一个树海特色纪念品	수해 특색 기념품이 갖고 싶어	claude
 没什么想买的	딱히 사고 싶은 건 없다	claude
 上去帮个小忙	가서 좀 도와준다	claude
 推翻石磨	맷돌을 뒤엎는다	claude
@@ -622,9 +622,9 @@ Logos的骨笔	로고스의 뼈 펜	claude
 秘境行商	비경 상인	claude
 曲折密道	구불구불한 비밀 통로	claude
 传送	전송	claude
-险路小径	험한 오솔길	claude
-应急助力	긴급 조력	claude
-羽瞰点	조감점	claude
+险路小径	험로의 샛길	claude
+应急助力	긴급 전력	claude
+羽瞰点	부감 포인트	claude
 “空白”	'공백'	claude
 浅文明之地	얕은 문명의 땅	claude
 信息丢失	정보 유실	claude
@@ -644,7 +644,7 @@ Logos的骨笔	로고스의 뼈 펜	claude
 浪花	물보라	claude
 霜晶树	서리수정 나무	claude
 多生苔藓	무성한 이끼	claude
-枯苔藓球	마른 이끼 공	claude
+枯苔藓球	마른 이끼	claude
 板藤	판자 덩굴	claude
 恋家果	집그리움 열매	claude
 光彩松露	광채 송로버섯	claude
@@ -697,7 +697,7 @@ Logos的骨笔	로고스의 뼈 펜	claude
 “鸡尾酒针”	'칵테일 주사'	claude
 羽蛇翁	깃털뱀 노인	claude
 鸭力板	덕력판	claude
-树海贵宾套餐	숲 VIP 세트	claude
+树海贵宾套餐	수해 VIP 세트	claude
 《去踏足》	《밟으러 가자》	claude
 可疑的集点卡	수상한 스탬프 카드	claude
 似曾相识棋盒	데자뷔 체스 상자	claude
